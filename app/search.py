@@ -159,7 +159,7 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
         if reader.refusals >= 8:
             raise Blocked("Google Patents is refusing requests from this server right now. Try again in an hour.")
         raise ValueError("No patents could be read. " + (f"First problem: {failed[0]}" if failed else ""))
-    out = {"method": "Google Patents, your list", "notes": []}
+    out = {"method": "Google Patents records of US patents found in the USPTO Gazette (last 52 weeks)" if found else "Google Patents, your list", "notes": []}
     if grow and len(recs) < want:
         recs, bad = expand(recs, topic, terms, want, years, reader, note, pick)
         failed += bad
