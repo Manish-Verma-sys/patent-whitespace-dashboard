@@ -1,7 +1,7 @@
-"""Build a patent set from Google Patents only.
+"""Build a patent set.
 
-The person searches Google Patents and loads the CSV download, or types patent numbers. The app reads each record
-page. A short list can grow through the "similar documents" and citations printed on those pages, with an on-topic
+A technology name alone: the USPTO Gazette gives starting patents (gazette.py). Or the person loads a Google Patents
+CSV or types numbers. Every record is then read from its Google Patents page. A short list can grow through the "similar documents" and citations printed on those pages, with an on-topic
 check at every step. The site's search endpoint is never called (robots.txt does not allow it).
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from datetime import date
 
+from . import gazette, llm
 from .analyze import owner
 from .patents import Blocked, Reader, base_no
 
@@ -71,7 +72,7 @@ def _varied(pool: list[str], info: dict, recs: list[dict], k: int) -> list[str]:
     return out or held[:k]
 
 
-def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: int, reader: Reader, note) -> tuple[list[dict], list[str]]:
+def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: int, reader: Reader, note, pick=None) -> tuple[list[dict], list[str]]:
     prof = Topic(topic, terms, seeds)
     have = {base_no(r["id"]) for r in seeds}
     fams = set().union(*[set(r["family"]) for r in seeds]) if seeds else set()
@@ -89,18 +90,32 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
                         votes[b] += w
                         info.setdefault(b, x)
     collect(seeds)
-    for _ in range(22):
+    ready = []  # titles AI has already accepted, best first
+    asked = 0
+    for _ in range(40):
         if len(recs) >= want or reader.refusals >= 8:
             break
         pool = [b for b in votes if b not in have and b not in tried and b not in fams]
         pool.sort(key=lambda b: -(prof.score(info[b]["title"]) * (1 + 0.35 * math.log1p(votes[b]))))
-        batch = _varied(pool, info, recs, min(12, want - len(recs) + 3))
+        size = min(12, want - len(recs) + 3)
+        ready = [b for b in ready if b not in tried and b not in fams]
+        if pick and not ready and pool and asked < 10:
+            asked += 1
+            look = _varied(pool, info, recs, 60)
+            try:
+                ready = [look[i] for i in pick([info[b]["title"] for b in look])]
+                tried.update(set(look) - set(ready))
+                if not ready:
+                    continue
+            except llm.LLMError:
+                pick = None
+        batch = ready[:size] if pick else _varied(pool, info, recs, size)
         if not batch:
             break
         tried.update(batch)
         new, bad = reader.fetch_many([info[b]["pub"] for b in batch])
         failed += bad
-        good = [r for r in new if prof.on_topic(r) and base_no(r["id"]) not in fams and (r["filing"] or "9") >= since]
+        good = [r for r in new if (pick or prof.on_topic(r)) and base_no(r["id"]) not in fams and (r["filing"] or "9") >= since]
         for r in good:
             have.add(base_no(r["id"]))
             fams |= set(r["family"])
@@ -116,8 +131,15 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
     return (recs + extra)[:want], failed
 
 
-def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int, note, reader=None) -> dict:
+def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int, use_ai: bool, note, reader=None) -> dict:
     reader = reader or Reader()
+    terms, found = [], not numbers
+    pick = (lambda titles: gazette.judge(topic, titles)) if use_ai and llm.provider() and topic else None
+    if found:
+        s = gazette.find(topic, note)
+        numbers, terms, grow = s["numbers"], s["terms"], True
+        if not numbers:
+            raise ValueError("No recent US patents matched this technology. Try a more common technical name, or load a Google Patents CSV.")
     note(f"Reading {len(numbers)} patents on Google Patents")
     recs, failed = reader.fetch_many(numbers, lambda n: note(f"Reading patents: {n} of {len(numbers)}", n / len(numbers)))
     if not recs:
@@ -126,8 +148,8 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
         raise ValueError("No patents could be read. " + (f"First problem: {failed[0]}" if failed else ""))
     out = {"method": "Google Patents, your list", "notes": []}
     if grow and len(recs) < want:
-        recs, bad = expand(recs, topic, [], want, years, reader, note)
+        recs, bad = expand(recs, topic, terms, want, years, reader, note, pick)
         failed += bad
-        out = {"method": "Google Patents, your patents plus their citations and similar documents",
+        out = {"method": "Google Patents records. Starting patents from the USPTO Gazette (last 52 weeks), then their citations and similar documents" if found else "Google Patents, your patents plus their citations and similar documents",
                "notes": ["This set grew along citations, so it follows the starting patents. Filing trends are indicative, not a full count, and owner shares are not market shares."]}
     return {"records": recs, "failed": failed, **out}

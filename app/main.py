@@ -75,17 +75,17 @@ def load(rid: str) -> dict:
 
 def execute(body: RunIn, numbers: list[str], use_ai: bool, note, **inject) -> dict:
     want = min(body.size, MAX_SET)
-    got = build_set(body.topic.strip(), numbers, body.grow, round(want * (1.25 if use_ai else 1)), body.years, lambda m, f=0.0: note(m, 5 + 50 * f), **inject)
+    got = build_set(body.topic.strip(), numbers, body.grow, round(want * (1.25 if use_ai else 1)), body.years, use_ai, lambda m, f=0.0: note(m, 5 + 50 * f), **inject)
     notes = got["notes"]
     recs, merged = one_per_family(got["records"])
-    if not (numbers and not body.grow):
+    if not numbers or body.grow:
         recs = recs[:round(want * (1.25 if use_ai else 1))]  # spare records replace off-topic ones
     if len(recs) < 5:
         raise ValueError(f"Only {len(recs)} separate inventions could be read. The maps need at least 5, and work best with 40 or more.")
     cats, recs, topic, terms, engine, problem = tag(recs, body.topic.strip(), use_ai, lambda m, f=0.0: note(m, 55 + 25 * f))
     if problem:
         notes.append(f"{problem}. The rule-based engine was used for tagging.")
-    if not (numbers and not body.grow):
+    if not numbers or body.grow:
         recs = recs[:want]
     if len(recs) < 5:
         raise ValueError("Fewer than 5 patents were on topic. Try a broader technology name.")
@@ -164,8 +164,10 @@ def start(body: RunIn, request: Request, x_access_code: str = Header("")):
     if code and not hmac.compare_digest(code.encode(), x_access_code.encode()):
         raise HTTPException(401, "Enter the access code to start a run.")
     numbers, bad = extract_numbers(body.numbers)
-    if not numbers:
-        raise HTTPException(400, "Load the patents first: open the Google Patents search, download the CSV and load it here, or type patent numbers.")
+    if not numbers and not body.topic.strip():
+        raise HTTPException(400, "Enter a technology or at least one publication number.")
+    if not numbers and not ai_left():
+        raise HTTPException(400, "Automatic search needs AI, which is not available right now. Load a Google Patents CSV or type patent numbers.")
     if len(numbers) > MAX_SET:
         raise HTTPException(400, f"{len(numbers)} numbers found. The limit is {MAX_SET} per run.")
     ip = request.client.host if request.client else "?"

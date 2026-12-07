@@ -87,6 +87,8 @@ def test_ai_run(monkeypatch):
                 assert "Background:" not in prompt  # technology maps must not read the background
             ids = re.findall(r"^\[(\w+)\]", prompt, re.M)
             return [{"id": x, "problems": [f"P{int(x[-3]) % 5 + 1}", "P99"], "solutions": ["S1"], "technologies": ["T1", f"T{int(x[-3]) % 5 + 1}"], "applications": ["A2"], "off_topic": x == "US11000001B2"} for x in ids]
+        if prompt.startswith("Technology:"):
+            return [int(x) for x in re.findall(r"^(\d+)\. ", prompt, re.M)]
         if "ITEMS" in prompt:
             return [{"gap_id": "bogus"}]
         return {"charts": {"quadrant": {"headline": "AI headline", "findings": ["f"], "so_what": "s"}}, "summary": ["AI"], "conclusion": "AI end", "next_steps": ["go"]}
@@ -115,7 +117,7 @@ def test_api(monkeypatch):
     from fastapi.testclient import TestClient
     c = TestClient(main.app)
     assert c.get("/").status_code == 200 and c.get("/api/runs/../../etc").status_code == 404
-    assert c.post("/api/runs", json={"topic": "x"}).status_code == 400  # no patents given
+    assert c.post("/api/runs", json={"topic": "x"}).status_code == 400  # automatic search needs AI
     monkeypatch.setenv("ACCESS_CODE", "s")
     assert c.post("/api/runs", json={"numbers": "US11000001B2"}).status_code == 401
     rid = "a" * 32
@@ -153,3 +155,28 @@ def test_gemini_quota_moves_to_next_model(monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", post)
     assert llm.ask("x", deep=True) == [1] and used == llm.SMART[:2]
     llm.resting.clear()
+
+
+def test_gazette_search(monkeypatch):
+    from types import SimpleNamespace
+    from app import gazette
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    gazette.Gazette.cache.clear()
+
+    def web(url):
+        if url.endswith("classification.html"):
+            w = int(url.split("week")[1][:2])
+            return SimpleNamespace(status_code=200, text=f'var IssueDate="20261201";\r\nvar strHtmlFolder="html/1-1";var patentCpcSubgroup2ListString="H01M_10-0562/{11000000 + w},{11000060 + w};A01B_1-00/12000000";')
+        n = url.split("/US")[1][:8]
+        return SimpleNamespace(status_code=200, text=f'<td style="text-transform: uppercase"><b>Solid state battery {n}</b></td><td><div class="claim_text_root">1. A battery</div></td>')
+
+    def ask(prompt, **k):
+        if "CPC" in prompt:
+            return {"cpc": ["H01M 10/0562", "junk"], "terms": ["solid electrolyte", "battery"]}
+        return [int(x) for x in re.findall(r"^(\d+)\. ", prompt, re.M)] + [9999, "x"]
+    monkeypatch.setattr(llm, "ask", ask)
+    real = gazette.Gazette
+    monkeypatch.setattr(gazette, "Gazette", lambda: real(web))
+    got = __import__('app.search', fromlist=['x']).build_set("solid state battery", [], False, 40, 10, True, lambda *a: None, reader=Reader(get))
+    assert len(got["records"]) == 40 and "Gazette" in got["method"]
+    real.cache.clear()

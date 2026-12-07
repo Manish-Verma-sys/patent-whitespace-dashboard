@@ -26,7 +26,7 @@ Click any cell or dot to see the patents behind it. Filter by owner, filing year
 
 ## Where patents come from
 
-Google Patents only. Type a technology, open the ready-made search, download the CSV and load it; or enter publication numbers. The app then reads each record page (`/patent/` pages only, slowly, and it stops when refused). A list under 20 grows through citations and similar documents. The app does not call Google's search endpoint, which robots.txt disallows.
+Type a technology: AI names the CPC classes, the USPTO Official Gazette gives real recent patents, and AI checks the titles. Or load a Google Patents CSV, or enter publication numbers. Each record is read from its Google Patents page (`/patent/` pages only, slowly, and it stops when refused). A list under 20 grows through citations and similar documents. The app does not call Google's search endpoint, which robots.txt disallows.
 
 ## Settings (environment variables)
 
