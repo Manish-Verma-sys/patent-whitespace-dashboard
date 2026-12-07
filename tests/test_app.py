@@ -165,13 +165,26 @@ def test_gemini_quota_moves_to_next_model(monkeypatch):
     llm.resting.clear()
 
 
-def test_ai_seeds_fall_back_to_recall(monkeypatch):
+def test_gazette_search(monkeypatch):
+    from types import SimpleNamespace
+    from app import gazette
     monkeypatch.setenv("GEMINI_API_KEY", "k")
+    gazette.Gazette.cache.clear()
 
-    def ask(prompt, web=False, **k):
-        if web:
-            raise llm.LLMError("Gemini returned HTTP 429: quota")
-        return {"numbers": [f"US1100000{i}B2" for i in range(1, 8)] + ["US9999999B2"], "terms": ["battery"]}
+    def web(url):
+        if url.endswith("classification.html"):
+            w = int(url.split("week")[1][:2])
+            return SimpleNamespace(status_code=200, text=f'var IssueDate="20261201";\r\nvar strHtmlFolder="html/1-1";var patentCpcSubgroup2ListString="H01M_10-0562/{11000000 + w},{11000060 + w};A01B_1-00/12000000";')
+        n = url.split("/US")[1][:8]
+        return SimpleNamespace(status_code=200, text=f'<td style="text-transform: uppercase"><b>Solid state battery {n}</b></td><td><div class="claim_text_root">1. A battery</div></td>')
+
+    def ask(prompt, **k):
+        if "CPC" in prompt:
+            return {"cpc": ["H01M 10/0562", "junk"], "terms": ["solid electrolyte", "battery"]}
+        return re.findall(r"^(\d{8}):", prompt, re.M) + ["99999999"]
     monkeypatch.setattr(llm, "ask", ask)
-    got = search.build_set("solid state battery", [], False, 30, 10, True, lambda *a: None, reader=Reader(get))
-    assert len(got["records"]) == 30
+    real = gazette.Gazette
+    monkeypatch.setattr(gazette, "Gazette", lambda: real(web))
+    got = search.build_set("solid state battery", [], False, 40, 10, True, lambda *a: None, reader=Reader(get))
+    assert len(got["records"]) == 40 and "Gazette" in got["method"]
+    real.cache.clear()

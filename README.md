@@ -27,7 +27,7 @@ Click any cell or dot to see the patents behind it. Filter by owner, filing year
 ## Where patents come from
 
 1. Record pages on Google Patents (`/patent/` pages only, slowly, and it stops when refused).
-2. Technology search: EPO Open Patent Services if keys are set, else AI web search for starting patents, then citations and similar documents. With no key, the landing page links to a ready Google Patents search whose CSV download you load into the app.
+2. Technology search: EPO Open Patent Services if keys are set, else the USPTO Official Gazette (AI names the CPC classes and checks titles; the patents come from USPTO), then citations and similar documents. With no key, the landing page links to a ready Google Patents search whose CSV download you load into the app.
 
 ## Settings (environment variables)
 

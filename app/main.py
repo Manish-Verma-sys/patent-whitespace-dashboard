@@ -82,16 +82,19 @@ def check_gaps(a: dict, terms: list[str], topic: str, ops=None):
 
 
 def execute(body: RunIn, numbers: list[str], use_ai: bool, note, **inject) -> dict:
-    got = build_set(body.topic.strip(), numbers, body.grow, min(body.size, MAX_SET), body.years, use_ai, lambda m, f=0.0: note(m, 5 + 50 * f), **inject)
+    want = min(body.size, MAX_SET)
+    got = build_set(body.topic.strip(), numbers, body.grow, round(want * (1.25 if use_ai else 1)), body.years, use_ai, lambda m, f=0.0: note(m, 5 + 50 * f), **inject)
     notes = got["notes"]
     recs, merged = one_per_family(got["records"])
     if not (numbers and not body.grow):
-        recs = recs[:min(body.size, MAX_SET)]
+        recs = recs[:round(want * (1.25 if use_ai else 1))]  # spare records replace off-topic ones
     if len(recs) < 5:
         raise ValueError(f"Only {len(recs)} separate inventions could be read. The maps need at least 5, and work best with 40 or more.")
     cats, recs, topic, terms, engine, problem = tag(recs, body.topic.strip(), use_ai, lambda m, f=0.0: note(m, 55 + 25 * f))
     if problem:
         notes.append(f"{problem}. The rule-based engine was used for tagging.")
+    if not (numbers and not body.grow):
+        recs = recs[:want]
     if len(recs) < 5:
         raise ValueError("Fewer than 5 patents were on topic. Try a broader technology name.")
     note("Calculating the maps", 82)
