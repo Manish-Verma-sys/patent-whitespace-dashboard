@@ -88,7 +88,7 @@ resting: dict[str, float] = {}  # model -> time until which it is skipped (quota
 
 def _gemini(prompt, deep, web, max_tokens):
     body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"maxOutputTokens": max_tokens + 8000}}
+            "generationConfig": {"maxOutputTokens": max_tokens + 8000, "thinkingConfig": {"thinkingLevel": "low"}}}
     chosen = [m for m in [os.environ.get("GEMINI_MODEL", "").strip()] if m]
     if web:
         body["tools"] = [{"google_search": {}}]
@@ -102,14 +102,14 @@ def _gemini(prompt, deep, web, max_tokens):
         for attempt in range(3):
             try:
                 r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                               headers={"x-goog-api-key": _key("GEMINI_API_KEY")}, json=body, timeout=170)
+                               headers={"x-goog-api-key": _key("GEMINI_API_KEY")}, json=body, timeout=120)
             except httpx.HTTPError as e:
                 last = f"Gemini did not answer ({type(e).__name__})"
                 print("gemini", model, last, flush=True)
                 break
             if r.status_code == 200:
                 parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-                print("gemini ok", model, "web" if web else "", flush=True)
+                print("gemini ok", model, "web" if web else "", f"{r.elapsed.total_seconds():.0f}s" if hasattr(r, "elapsed") else "", flush=True)
                 return "".join(p.get("text", "") for p in parts if not p.get("thought"))
             last = f"Gemini returned HTTP {r.status_code}: {_reason(r)}"
             if r.status_code in (400, 401, 403) and "key" in last.lower():
@@ -118,6 +118,10 @@ def _gemini(prompt, deep, web, max_tokens):
             if r.status_code == 429 and (daily or attempt == 2):
                 resting[model + str(web)] = time.time() + (3600 if daily else 60)
                 break
+            if r.status_code == 400 and "thinking" in last.lower() and body["generationConfig"].pop("thinkingConfig", None):
+                continue
+            if r.status_code == 404:  # model not offered to this account
+                resting[model + str(web)] = time.time() + 86400
             if r.status_code not in (429, 500, 503) or attempt == 2:
                 break
             time.sleep(20 if r.status_code == 429 else 5)
