@@ -134,7 +134,7 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
 def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int, use_ai: bool, note, reader=None) -> dict:
     reader = reader or Reader()
     terms, found = [], not numbers
-    pick = (lambda titles: gazette.judge(topic, titles)) if use_ai and llm.provider() and topic else None
+    pick = (lambda titles: gazette.judge(topic, titles, True)) if use_ai and llm.provider() and topic else None
     pool, problem = None, []
     if found and bq.key():
         try:
