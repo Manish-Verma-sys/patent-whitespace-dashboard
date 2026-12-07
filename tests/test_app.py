@@ -147,3 +147,31 @@ def test_google_csv():
     raw = b"search URL:,https://patents.google.com/?q=x\nid,title,assignee,inventor/author,priority date,filing/creation date,publication date,grant date,result link\nUS-11271246-B2,\"Sulfide, solid 12345678\",Idemitsu,A,2015-01-01,2016-01-01,2022-03-08,2022-03-08,https://patents.google.com/patent/US11271246B2/en\nUS-2021123456-A1,T,B,C,2019-02-02,2019-02-02,2021-01-01,,u\nEP-3548995-B1,T,B,C,2019-02-02,2019-02-02,2021-01-01,,u\n"
     assert numbers_from_file("gp.csv", raw)[0] == ["US11271246B2", "US20210123456A1", "EP3548995B1"]
     assert numbers_from_file("a.txt", b"11271246\n10879561")[0] == ["US11271246", "US10879561"]
+
+
+def test_gemini_quota_moves_to_next_model(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    llm.resting.clear()
+    used = []
+
+    def post(url, **k):
+        used.append(url.split("/models/")[1].split(":")[0])
+        if len(used) == 1:
+            return SimpleNamespace(status_code=429, text="GenerateRequestsPerDayPerProject", json=lambda: {"error": {"message": "quota"}})
+        return SimpleNamespace(status_code=200, text="", json=lambda: {"candidates": [{"content": {"parts": [{"text": "<json>[1]</json>"}]}}]})
+    monkeypatch.setattr(llm.httpx, "post", post)
+    assert llm.ask("x", deep=True) == [1] and used == llm.SMART[:2]
+    llm.resting.clear()
+
+
+def test_ai_seeds_fall_back_to_recall(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+
+    def ask(prompt, web=False, **k):
+        if web:
+            raise llm.LLMError("Gemini returned HTTP 429: quota")
+        return {"numbers": [f"US1100000{i}B2" for i in range(1, 8)] + ["US9999999B2"], "terms": ["battery"]}
+    monkeypatch.setattr(llm, "ask", ask)
+    got = search.build_set("solid state battery", [], False, 30, 10, True, lambda *a: None, reader=Reader(get))
+    assert len(got["records"]) == 30

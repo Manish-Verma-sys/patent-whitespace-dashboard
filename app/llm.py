@@ -79,22 +79,49 @@ def _reason(r) -> str:
     return " ".join(msg.split())[:220]
 
 
+# Free-tier plan: Search grounding is only free on 2.5 Flash-Lite, Flash allows about 20 requests a day and
+# Flash-Lite about 500. So Flash is kept for categories and insight, and Flash-Lite does the bulk tagging.
+LITE = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"]
+SMART = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest"]
+resting: dict[str, float] = {}  # model -> time until which it is skipped (quota used up)
+
+
 def _gemini(prompt, deep, web, max_tokens):
-    model = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
     body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {"maxOutputTokens": max_tokens + 8000}}
+    chosen = [m for m in [os.environ.get("GEMINI_MODEL", "").strip()] if m]
     if web:
         body["tools"] = [{"google_search": {}}]
-    for attempt in range(5):
-        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                       headers={"x-goog-api-key": _key("GEMINI_API_KEY")}, json=body, timeout=300)
-        if r.status_code in (429, 500, 503) and attempt < 4:
-            time.sleep(8 * (attempt + 1))
+        models = ["gemini-2.5-flash-lite"] + chosen
+    else:
+        models = chosen + (SMART + LITE if deep else LITE + SMART)
+    last = "every Gemini model is out of quota for now"
+    for model in models:
+        if resting.get(model + str(web), 0) > time.time():
             continue
-        if r.status_code != 200:
-            raise LLMError(f"Gemini returned HTTP {r.status_code}: {_reason(r)}")
-        parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-        return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        for attempt in range(3):
+            try:
+                r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                               headers={"x-goog-api-key": _key("GEMINI_API_KEY")}, json=body, timeout=170)
+            except httpx.HTTPError as e:
+                last = f"Gemini did not answer ({type(e).__name__})"
+                print("gemini", model, last, flush=True)
+                break
+            if r.status_code == 200:
+                parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+                print("gemini ok", model, "web" if web else "", flush=True)
+                return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            last = f"Gemini returned HTTP {r.status_code}: {_reason(r)}"
+            if r.status_code in (400, 401, 403) and "key" in last.lower():
+                raise LLMError(last)
+            daily = "perday" in r.text.lower().replace("_", "") or '"limit": 0' in r.text or "limit: 0" in r.text
+            if r.status_code == 429 and (daily or attempt == 2):
+                resting[model + str(web)] = time.time() + (3600 if daily else 60)
+                break
+            if r.status_code not in (429, 500, 503) or attempt == 2:
+                break
+            time.sleep(20 if r.status_code == 429 else 5)
+    raise LLMError(last)
 
 
 def ask(prompt: str, deep=False, web=False, max_tokens=8000):
@@ -107,7 +134,7 @@ def ask(prompt: str, deep=False, web=False, max_tokens=8000):
             return parse_json(fn(prompt, deep, web, max_tokens))
         except LLMError as e:
             last = e
-            if "HTTP" in str(e):
+            if "valid JSON" not in str(e):
                 break
         except Exception as e:  # noqa: BLE001
             code = getattr(e, "status_code", None)

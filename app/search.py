@@ -120,19 +120,13 @@ def ops_set(topic: str, want: int, years: int, ops: OPS, note) -> dict | None:
 
 
 # ---------------------------------------------------------------- seeds and expansion
-def ai_seeds(topic: str) -> dict:
-    out = """<json>{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}</json>"""
-    try:
-        d = llm.ask(f"""Find patents on this technology: {topic!r}
-Search patents.google.com several times with different wording (synonyms, sub-approaches, key components, different companies). Prefer US, EP and WO documents filed in the last 8 years, from many different owners.
-Return only publication numbers you actually saw in search results.
-{out}""", web=True, max_tokens=6000)
-    except llm.LLMError as e:
-        if "key not valid" in str(e).lower():
-            raise
-        # no web search on this key: recalled numbers are only candidates, every one is read and topic-checked
-        d = llm.ask(f"""List US patents you are confident exist on this technology: {topic!r}. Different owners, recent where possible. Each number will be checked against the real record.
-{out}""", deep=True, max_tokens=4000)
+def ai_seeds(topic: str, web: bool) -> dict:
+    how = ("""Search patents.google.com several times with different wording (synonyms, sub-approaches, key components, different companies). Prefer US, EP and WO documents filed in the last 8 years, from many different owners.
+Return only publication numbers you actually saw in search results.""" if web else
+           "List US patents you are confident exist, from different owners, recent where possible. Each number will be checked against the real record.")
+    d = llm.ask(f"""Find patents on this technology: {topic!r}
+{how}
+<json>{{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}}</json>""", web=web, deep=not web, max_tokens=6000)
     nums = [n for n in (normalize(str(x)) for x in d.get("numbers", [])) if n]
     return {"numbers": list(dict.fromkeys(nums))[:30], "terms": [str(t).lower() for t in d.get("terms", [])][:12]}
 
@@ -242,13 +236,28 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
                     return {"records": got, "failed": failed, **meta}
                 recs = []
         if use_ai and llm.provider():
-            note("Searching the web for starting patents")
-            s = ai_seeds(topic)
-            terms = s["terms"]
-            recs, failed = reader.fetch_many(s["numbers"])
-            p = Topic(topic, terms, [])
-            recs = [r for r in recs if p.on_topic(r)]
-            meta["method"] = f"{llm.label()} web search, then citations and similar documents"
+            problem = None
+            for web in (True, False):  # second pass: recalled numbers are only candidates, each is read and topic-checked
+                note("Searching the web for starting patents" if web else "Asking AI for more starting patents")
+                try:
+                    s = ai_seeds(topic, web)
+                except llm.LLMError as e:
+                    if "key not valid" in str(e).lower():
+                        raise
+                    problem = e
+                    continue
+                terms = list(dict.fromkeys(terms + s["terms"]))[:14]
+                got, bad = reader.fetch_many([n for n in s["numbers"] if base_no(n) not in {base_no(r["id"]) for r in recs}])
+                p = Topic(topic, [], [])
+                good = [r for r in got if p.on_topic(r)]
+                print("seeds", "web" if web else "recall", len(s["numbers"]), "named,", len(got), "read,", len(good), "on topic", flush=True)
+                recs += good
+                if len(recs) >= 5:
+                    break
+            if not recs:
+                raise ValueError("The AI could not find starting patents for this technology. " + (f"{problem}. " if problem else "") +
+                                 "Type a few patents you know under Starting patents, or load a Google Patents CSV in the Publication numbers tab.")
+            meta["method"] = f"{llm.label()} search for starting patents, then citations and similar documents"
     if not recs:
         if reader.refusals >= 8:
             raise Blocked("Google Patents is refusing requests from this server right now. Try again in an hour.")
