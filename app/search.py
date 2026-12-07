@@ -121,10 +121,18 @@ def ops_set(topic: str, want: int, years: int, ops: OPS, note) -> dict | None:
 
 # ---------------------------------------------------------------- seeds and expansion
 def ai_seeds(topic: str) -> dict:
-    d = llm.ask(f"""Find patents on this technology: {topic!r}
+    out = """<json>{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}</json>"""
+    try:
+        d = llm.ask(f"""Find patents on this technology: {topic!r}
 Search patents.google.com several times with different wording (synonyms, sub-approaches, key components, different companies). Prefer US, EP and WO documents filed in the last 8 years, from many different owners.
 Return only publication numbers you actually saw in search results.
-<json>{{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}}</json>""", web=True, max_tokens=6000)
+{out}""", web=True, max_tokens=6000)
+    except llm.LLMError as e:
+        if "key not valid" in str(e).lower():
+            raise
+        # no web search on this key: recalled numbers are only candidates, every one is read and topic-checked
+        d = llm.ask(f"""List US patents you are confident exist on this technology: {topic!r}. Different owners, recent where possible. Each number will be checked against the real record.
+{out}""", deep=True, max_tokens=4000)
     nums = [n for n in (normalize(str(x)) for x in d.get("numbers", [])) if n]
     return {"numbers": list(dict.fromkeys(nums))[:30], "terms": [str(t).lower() for t in d.get("terms", [])][:12]}
 

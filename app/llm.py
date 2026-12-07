@@ -67,10 +67,22 @@ def _claude(prompt, deep, web, max_tokens):
     return out
 
 
+def _reason(r) -> str:
+    """Google's own error text, with anything that looks like a key removed."""
+    try:
+        msg = str(r.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        msg = "no details given"
+    key = _key("GEMINI_API_KEY")
+    msg = re.sub(r"AIza[\w-]+|AQ\.[\w.-]+", "[key]", msg.replace(key, "[key]") if key else msg)
+    print("gemini error", r.status_code, msg[:500], flush=True)
+    return " ".join(msg.split())[:220]
+
+
 def _gemini(prompt, deep, web, max_tokens):
     model = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
     body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"maxOutputTokens": max_tokens + 8000, "temperature": 0.2}}
+            "generationConfig": {"maxOutputTokens": max_tokens + 8000}}
     if web:
         body["tools"] = [{"google_search": {}}]
     for attempt in range(5):
@@ -80,7 +92,7 @@ def _gemini(prompt, deep, web, max_tokens):
             time.sleep(8 * (attempt + 1))
             continue
         if r.status_code != 200:
-            raise LLMError(f"Gemini returned HTTP {r.status_code}")
+            raise LLMError(f"Gemini returned HTTP {r.status_code}: {_reason(r)}")
         parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
