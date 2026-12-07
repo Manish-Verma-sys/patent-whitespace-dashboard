@@ -67,10 +67,10 @@ def write(a: dict, recs: list[dict], topic: str, sampled: str) -> dict:
     base = rules(a)
     data = _payload(a, recs)
     gaps = [{"gap_id": g["id"], "pair": [g["a"], g["b"]], "found": g["observed"], "expected": g["expected"], "signal": g["confidence"], "growth": [pct(g["a_growth"]), pct(g["b_growth"])],
-             "hits_in_full_search": g.get("external"), "nearest": [{"id": i, "owner": by[i]["assignee"], "title": by[i]["title"], "how": by[i]["why"], "claim": " ".join(by[i]["claim1"].split()[:60])} for i in g["near"] if i in by]} for g in a["gaps"]]
+             "nearest": [{"id": i, "owner": by[i]["assignee"], "title": by[i]["title"], "how": by[i]["why"], "claim": " ".join(by[i]["claim1"].split()[:60])} for i in g["near"] if i in by]} for g in a["gaps"]]
     ctx = f"Field: {topic}. Sample: {a['n']} inventions (one per family), {sampled}."
     ops = llm.ask(f"""{ctx}
-Each item below is a combination that is rarer than chance although both sides are active. For each, judge as an R&D engineer whether it is a real opening. Many are empty for a good reason (physics, cost, no need): say so plainly. If hits_in_full_search is large, it is probably covered elsewhere.
+Each item below is a combination that is rarer than chance although both sides are active. For each, judge as an R&D engineer whether it is a real opening. Many are empty for a good reason (physics, cost, no need): say so plainly. If you know the combination is common practice, say it is likely covered elsewhere.
 verdict is one of {list(VERDICTS)}.
 <json>[{{"gap_id": "...", "name": "max 8 words", "verdict": "...", "why_open": "max 45 words: the technical or market reason nobody is there", "hypothesis": "max 45 words: a specific technical concept that could fill it, naming mechanism and materials or components", "first_experiment": "max 35 words: cheapest test, with the metric to measure and a pass threshold to set", "obstacles": "max 30 words", "nearest": ["publication numbers from the item to read first"]}}]</json>
 Order from most to least promising.
@@ -88,7 +88,7 @@ ITEMS
 Write the insight text for a whitespace dashboard. Every claim must follow from DATA. Quote counts. Say what the pattern means technically for someone choosing a project, not what the chart looks like.
 Quadrants: Whitespace = few patents and growing faster than the field. Niche = few and not growing faster. Highly crowded = many and growing faster. Less crowded = many but slowing relative to the field.
 Themes marked (thin data) or with fewer than 5 inventions are hints only: never build a headline, conclusion or recommendation on them.
-Never call confidence high: this is a sample. Unless the sample came from EPO search, owner counts reflect how the set was grown, so describe owners as "in this set" and never as market dominance.
+Never call confidence high: this is a sample. Owner counts reflect how the set was chosen, so describe owners as "in this set" and never as market dominance.
 tech_standard counts patents that mention a standard; that is not a claim of essentiality.
 <json>{{"charts": {{{", ".join(f'"{c}": {{"headline": "max 22 words", "findings": ["3-4 items, max 32 words each"], "so_what": "max 35 words: what an R&D lead should do"}}' for c in CHARTS)}}},
 "summary": ["4-5 sentences for an executive, most important first"], "conclusion": "70-120 words: where the whitespace is, where not to go, how sure we are", "next_steps": ["3-5 concrete actions, max 25 words each"]}}</json>

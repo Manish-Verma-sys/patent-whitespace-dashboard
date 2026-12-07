@@ -113,9 +113,8 @@ def build_pdf(run: dict) -> bytes:
     f += [PageBreak(), P("Whitespace technologies", h2), P("Combinations that are rarer than chance although both sides are active. Score out of 100: gap strength 45, momentum 25, activity 15, openness 15.", small), Spacer(1, 4)]
     for i, o in enumerate(ins["opportunities"], 1):
         g = gaps[o["gap_id"]]
-        ext = f" Full database check: {g['external']} title or abstract hits." if g.get("external") is not None else ""
         b = [Paragraph(f"<b>{i}. {escape(o['name'])}</b>  ({escape(o['verdict'])}, score {g['score']})", S("o", fontSize=10.5, leading=15)),
-             P(f"{g['a']} with {g['b']}. Found {g['observed']}, expected about {g['expected']}; {g['confidence']} signal.{ext}", small)]
+             P(f"{g['a']} with {g['b']}. Found {g['observed']}, expected about {g['expected']}; {g['confidence']} signal.", small)]
         for lab, k in (("Why it is open", "why_open"), ("Concept to test", "hypothesis"), ("First experiment", "first_experiment"), ("Obstacles", "obstacles")):
             if o.get(k):
                 b.append(Paragraph(f"<b>{lab}:</b> {escape(o[k])}", body))

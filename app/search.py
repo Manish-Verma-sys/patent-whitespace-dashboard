@@ -1,25 +1,18 @@
-"""Build a patent set for a technology.
+"""Build a patent set from Google Patents only.
 
-1. EPO Open Patent Services (official, free key): a sample spread across publication years in proportion to
-   real volume, so the sample keeps the field's true shape.
-2. Otherwise AI web search, or the user's own patents, gives seeds; the set grows through "similar documents"
-   and citations printed on each record, with an on-topic check at every step.
+The person searches Google Patents and loads the CSV download, or types patent numbers. The app reads each record
+page. A short list can grow through the "similar documents" and citations printed on those pages, with an on-topic
+check at every step. The site's search endpoint is never called (robots.txt does not allow it).
 """
 from __future__ import annotations
 
 import math
-import os
 import re
-import threading
-import time
 from collections import Counter
 from datetime import date
 
-import httpx
-
-from . import gazette, llm
 from .analyze import owner
-from .patents import Blocked, Reader, base_no, normalize
+from .patents import Blocked, Reader, base_no
 
 STOP = set("""a an and the of for in on to with by from or as at is are be using use used method methods system systems apparatus device devices
 thereof same having including comprising based new improved process means unit via into between within which that this least one more said
@@ -36,100 +29,7 @@ def words(t: str) -> list[str]:
     return out
 
 
-# ---------------------------------------------------------------- EPO OPS
-class OPS:
-    URL = "https://ops.epo.org/3.2"
-
-    def __init__(self, http=None):
-        self.http = http or httpx.Client(timeout=30)
-        self.tok, self.exp, self.lock, self.last = None, 0, threading.Lock(), 0
-
-    @staticmethod
-    def ready():
-        return bool(os.environ.get("EPO_OPS_KEY", "").strip() and os.environ.get("EPO_OPS_SECRET", "").strip())
-
-    def _token(self):
-        if time.time() > self.exp:
-            r = self.http.post(f"{self.URL}/auth/accesstoken", data={"grant_type": "client_credentials"},
-                               auth=(os.environ["EPO_OPS_KEY"].strip(), os.environ["EPO_OPS_SECRET"].strip()))
-            r.raise_for_status()
-            self.tok, self.exp = r.json()["access_token"], time.time() + 1000
-        return self.tok
-
-    def search(self, cql: str, start=1, n=1) -> tuple[int, list[str]]:
-        with self.lock:  # fair use: about 25 searches a minute
-            time.sleep(max(0, self.last + 2.2 - time.time()))
-            self.last = time.time()
-            r = self.http.get(f"{self.URL}/rest-services/published-data/search", params={"q": cql, "Range": f"{start}-{start + n - 1}"},
-                              headers={"Authorization": f"Bearer {self._token()}", "Accept": "application/json"})
-        if r.status_code == 404:
-            return 0, []
-        r.raise_for_status()
-        return self._read(r.json())
-
-    @staticmethod
-    def _read(js):
-        s = js["ops:world-patent-data"]["ops:biblio-search"]
-        refs = (s.get("ops:search-result") or {}).get("ops:publication-reference") or []
-        pubs = []
-        for r in refs if isinstance(refs, list) else [refs]:
-            d = r["document-id"]
-            d = d[0] if isinstance(d, list) else d
-            g = lambda k: (d.get(k) or {}).get("$", "")  # noqa: E731
-            num, cc = g("doc-number"), g("country")
-            if cc == "US" and re.match(r"^20\d{8}$", num):  # DOCDB drops a zero in US application numbers
-                num = num[:4] + "0" + num[4:]
-            pubs.append(cc + num + g("kind"))
-        return int(s["@total-result-count"]), pubs
-
-
-def _q(s):
-    return re.sub(r'[^\w\s\-]', " ", s).strip()
-
-
-def topic_cql(topic: str) -> str:
-    return f'ta all "{_q(topic)}"'
-
-
-def phrase_cql(terms: list[str]) -> str:
-    return "(" + " or ".join(f'ta="{_q(t)}"' for t in terms[:3] if _q(t)) + ")"
-
-
-def ops_set(topic: str, want: int, years: int, ops: OPS, note) -> dict | None:
-    y1 = date.today().year
-    totals = {}
-    base = f"{topic_cql(topic)} and (pn=US or pn=EP or pn=WO)"
-    for y in range(y1 - years + 1, y1 + 1):
-        totals[y], _ = ops.search(f'{base} and pd within "{y}0101 {y}1231"')
-        note(f"Counting publications in {y}")
-    total = sum(totals.values())
-    if total < 5:
-        return None
-    pool = []
-    target = min(total, int(want * 1.5) + 10)  # extra, because family members are merged later
-    for y, c in totals.items():
-        k = min(c, math.ceil(target * c / total))
-        if k:
-            chunk = min(c, 100, k * 3)
-            start = 1 + max(0, (min(c, 2000) - chunk) // 2)
-            _, pubs = ops.search(f'{base} and pd within "{y}0101 {y}1231"', start, chunk)
-            step = max(1, len(pubs) / k)
-            pool.append([pubs[int(i * step)] for i in range(k) if int(i * step) < len(pubs)])
-    # interleave years, so a cut-off set still covers the whole period in proportion
-    order = [x for _, x in sorted(((i + 0.5) / len(p), x) for p in pool for i, x in enumerate(p))]
-    return {"ids": list(dict.fromkeys(order)), "year_totals": totals, "total": total}
-
-
-# ---------------------------------------------------------------- seeds and expansion
-def ai_seeds(topic: str) -> dict:
-    d = llm.ask(f"""Find patents on this technology: {topic!r}
-Search patents.google.com several times with different wording (synonyms, sub-approaches, key components, different companies). Prefer US, EP and WO documents filed in the last 8 years, from many different owners.
-Return only publication numbers you actually saw in search results.
-<json>{{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}}</json>""", web=True, max_tokens=6000)
-    nums = [n for n in (normalize(str(x)) for x in d.get("numbers", [])) if n]
-    return {"numbers": list(dict.fromkeys(nums))[:30], "terms": [str(t).lower() for t in d.get("terms", [])][:12]}
-
-
+# ---------------------------------------------------------------- growing a short list
 class Topic:
     """Word profile of the set so far; scores how close a title or abstract is to it."""
 
@@ -216,60 +116,18 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
     return (recs + extra)[:want], failed
 
 
-def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int, use_ai: bool, note, reader=None, ops=None) -> dict:
+def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int, note, reader=None) -> dict:
     reader = reader or Reader()
-    terms, meta = [], {"method": "", "year_totals": None, "total": None, "notes": []}
-    recs, failed = [], []
-    if numbers:
-        note(f"Reading {len(numbers)} patents")
-        recs, failed = reader.fetch_many(numbers, lambda n: note(f"Reading patents: {n} of {len(numbers)}", n / len(numbers)))
-        meta["method"] = "your publication numbers"
-        if recs and not grow:
-            return {"records": recs, "failed": failed, **meta}
-    elif topic:
-        if ops or OPS.ready():
-            try:
-                found = ops_set(topic, want, years, ops or OPS(), note)
-            except Exception as e:  # noqa: BLE001
-                found = None
-                meta["notes"].append(f"EPO search was unavailable ({type(e).__name__}), so another search method was used.")
-            if found:
-                ids = found["ids"]
-                got, failed = reader.fetch_many(ids, lambda n: note(f"Reading patents: {n} of {len(ids)}", n / len(ids)))
-                if got:
-                    meta.update(method="EPO Open Patent Services, sampled in proportion to each year's publications",
-                                year_totals=found["year_totals"], total=found["total"])
-                    return {"records": got, "failed": failed, **meta}
-                recs = []
-        if use_ai and llm.provider():
-            problem = None
-            try:
-                s = gazette.find(topic, note)
-                terms = s["terms"]
-                note(f"Reading {len(s['numbers'])} starting patents")
-                recs, failed = reader.fetch_many(s["numbers"])  # already judged on topic, title by title
-            except llm.LLMError as e:
-                problem = e
-            if recs:
-                meta["method"] = "USPTO Official Gazette (last 52 weeks) for starting patents, then citations and similar documents"
-            elif reader.refusals < 8 and llm.provider() == "claude":
-                s = ai_seeds(topic)
-                terms = list(dict.fromkeys(terms + s["terms"]))[:14]
-                got, bad = reader.fetch_many(s["numbers"])
-                recs = [r for r in got if Topic(topic, terms, []).on_topic(r)]
-                meta["method"] = "Claude web search for starting patents, then citations and similar documents"
-            if not recs and reader.refusals < 8:
-                raise ValueError(f"The AI step failed: {problem}." if problem else
-                                 "No recent US patents matched this technology. Try a more common technical name, for example 'heat pump dryer' instead of a brand or project name, or load a Google Patents CSV.")
+    note(f"Reading {len(numbers)} patents on Google Patents")
+    recs, failed = reader.fetch_many(numbers, lambda n: note(f"Reading patents: {n} of {len(numbers)}", n / len(numbers)))
     if not recs:
         if reader.refusals >= 8:
             raise Blocked("Google Patents is refusing requests from this server right now. Try again in an hour.")
-        raise ValueError("No patents could be read. " + (f"First problem: {failed[0]}" if failed else
-                         "Technology search needs an EPO or AI key on the server. Until then, add one or more starting patents."))
-    if numbers:
-        meta["method"] = "your patents, then their citations and similar documents"
-    if len(recs) < want:
-        more, bad = expand(recs, topic, terms, want, years, reader, note)
-        recs, failed = more, failed + bad
-    meta["notes"].append("This set grew along citations, so it follows the starting patents. Filing trends are indicative, not a full count, and owner shares are not market shares.")
-    return {"records": recs, "failed": failed, **meta}
+        raise ValueError("No patents could be read. " + (f"First problem: {failed[0]}" if failed else ""))
+    out = {"method": "Google Patents, your list", "notes": []}
+    if grow and len(recs) < want:
+        recs, bad = expand(recs, topic, [], want, years, reader, note)
+        failed += bad
+        out = {"method": "Google Patents, your patents plus their citations and similar documents",
+               "notes": ["This set grew along citations, so it follows the starting patents. Filing trends are indicative, not a full count, and owner shares are not market shares."]}
+    return {"records": recs, "failed": failed, **out}

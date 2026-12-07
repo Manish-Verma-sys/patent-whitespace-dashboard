@@ -22,7 +22,7 @@ from . import insights, llm
 from .analyze import analyze, owner
 from .patents import Blocked, extract_numbers, numbers_from_file, one_per_family
 from .report import build_pdf
-from .search import OPS, build_set, phrase_cql, topic_cql
+from .search import build_set
 from .tagging import tag
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -73,17 +73,9 @@ def load(rid: str) -> dict:
     return done[rid]
 
 
-def check_gaps(a: dict, terms: list[str], topic: str, ops=None):
-    """Count how often each shortlisted pair appears in titles and abstracts across all EPO data."""
-    ops = ops or OPS()
-    for g in a["gaps"]:
-        field = phrase_cql(terms) if terms else topic_cql(topic)
-        g["external"] = ops.search(" and ".join([field, phrase_cql(g["terms"][0]), phrase_cql(g["terms"][1])]))[0]
-
-
 def execute(body: RunIn, numbers: list[str], use_ai: bool, note, **inject) -> dict:
     want = min(body.size, MAX_SET)
-    got = build_set(body.topic.strip(), numbers, body.grow, round(want * (1.25 if use_ai else 1)), body.years, use_ai, lambda m, f=0.0: note(m, 5 + 50 * f), **inject)
+    got = build_set(body.topic.strip(), numbers, body.grow, round(want * (1.25 if use_ai else 1)), body.years, lambda m, f=0.0: note(m, 5 + 50 * f), **inject)
     notes = got["notes"]
     recs, merged = one_per_family(got["records"])
     if not (numbers and not body.grow):
@@ -99,12 +91,6 @@ def execute(body: RunIn, numbers: list[str], use_ai: bool, note, **inject) -> di
         raise ValueError("Fewer than 5 patents were on topic. Try a broader technology name.")
     note("Calculating the maps", 82)
     a = analyze(recs, cats, terms)
-    if OPS.ready() and terms and engine != "rule-based engine":
-        note("Checking each gap against the full patent database", 85)
-        try:
-            check_gaps(a, terms, topic)
-        except Exception:  # noqa: BLE001
-            notes.append("The full-database check of the gaps did not finish. Use the search links instead.")
     note("Writing the insights", 90)
     if engine == "rule-based engine":
         ins = insights.rules(a)
@@ -123,7 +109,7 @@ def execute(body: RunIn, numbers: list[str], use_ai: bool, note, **inject) -> di
     for r in keep:
         r["owner"] = owner(r["assignee"])
         r["background"] = r["background"][:900]
-    return {"topic": topic or "Your patent set", "created": date.today().isoformat(), "engine": engine, "method": got["method"], "total": got["total"], "year_totals": got["year_totals"],
+    return {"topic": topic or "Your patent set", "created": date.today().isoformat(), "engine": engine, "method": got["method"],
             "merged": merged, "failed": got["failed"][:40], "failed_count": len(got["failed"]), "notes": notes, "cats": cats, "terms": terms, "records": keep, "analysis": a, "insights": ins}
 
 
@@ -152,11 +138,11 @@ def healthz():
 
 @app.get("/api/status")
 def status():
-    return {"ai": llm.label() if llm.provider() else None, "ai_available": ai_left(), "epo": OPS.ready(), "code": bool(os.environ.get("ACCESS_CODE")), "max": MAX_SET}
+    return {"ai": llm.label() if llm.provider() else None, "ai_available": ai_left(), "code": bool(os.environ.get("ACCESS_CODE")), "max": MAX_SET}
 
 
 @app.post("/api/numbers")
-async def read_file(file: UploadFile = File(...)):
+async def read_file(file: UploadFile = File(...), size: int = 0):
     raw = await file.read(5_000_001)
     if len(raw) > 5_000_000:
         raise HTTPException(413, "The file is larger than 5 MB.")
@@ -165,8 +151,10 @@ async def read_file(file: UploadFile = File(...)):
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "This file could not be read. Use .xlsx, .csv or .txt.")
     total = len(good)
-    if total > MAX_SET:  # take an even spread, not just the top of the list
-        good = [good[int(i * total / MAX_SET)] for i in range(MAX_SET)]
+    take = min(MAX_SET, round(size * 1.25)) if size > 0 else MAX_SET  # a few spare, in case some are off topic
+    if total > take:  # an even spread through the most relevant results, not only the very top
+        pool = good[:take * 3] if size > 0 else good
+        good = [pool[int(i * len(pool) / take)] for i in range(take)]
     return {"numbers": good, "found": total, "rejected": bad[:20]}
 
 
@@ -176,10 +164,8 @@ def start(body: RunIn, request: Request, x_access_code: str = Header("")):
     if code and not hmac.compare_digest(code.encode(), x_access_code.encode()):
         raise HTTPException(401, "Enter the access code to start a run.")
     numbers, bad = extract_numbers(body.numbers)
-    if not numbers and not body.topic.strip():
-        raise HTTPException(400, "Enter a technology or at least one publication number.")
-    if not numbers and not (OPS.ready() or ai_left()):
-        raise HTTPException(400, "Add patents for this technology first: open the Google Patents search below, download the CSV and load it here, or type a few patent numbers.")
+    if not numbers:
+        raise HTTPException(400, "Load the patents first: open the Google Patents search, download the CSV and load it here, or type patent numbers.")
     if len(numbers) > MAX_SET:
         raise HTTPException(400, f"{len(numbers)} numbers found. The limit is {MAX_SET} per run.")
     ip = request.client.host if request.client else "?"

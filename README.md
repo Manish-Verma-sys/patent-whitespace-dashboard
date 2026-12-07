@@ -26,15 +26,13 @@ Click any cell or dot to see the patents behind it. Filter by owner, filing year
 
 ## Where patents come from
 
-1. Record pages on Google Patents (`/patent/` pages only, slowly, and it stops when refused).
-2. Technology search: EPO Open Patent Services if keys are set, else the USPTO Official Gazette (AI names the CPC classes and checks titles; the patents come from USPTO), then citations and similar documents. With no key, the landing page links to a ready Google Patents search whose CSV download you load into the app.
+Google Patents only. Type a technology, open the ready-made search, download the CSV and load it; or enter publication numbers. The app then reads each record page (`/patent/` pages only, slowly, and it stops when refused). A list under 20 grows through citations and similar documents. The app does not call Google's search endpoint, which robots.txt disallows.
 
 ## Settings (environment variables)
 
 | Name | Purpose |
 |---|---|
 | `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` | AI tagging and insight. Without one, a simpler rule-based engine runs |
-| `EPO_OPS_KEY`, `EPO_OPS_SECRET` | Free official search from developers.epo.org. Also checks AI-tagged gaps against the full database |
 | `ACCESS_CODE` | Only people with the code can start a run |
 | `DAILY_AI_RUNS` (25), `RUNS_PER_HOUR` (6), `MAX_PATENTS` (150) | Limits |
 | `ANTHROPIC_MODEL`, `ANTHROPIC_FAST_MODEL`, `GEMINI_MODEL` | Model names |
