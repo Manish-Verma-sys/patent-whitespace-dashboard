@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: patent-whitespace-dashboard
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      # AI (set one). Without a key the app uses its rule-based engine.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      # Free official patent search: developers.epo.org
+      - key: EPO_OPS_KEY
+        sync: false
+      - key: EPO_OPS_SECRET
+        sync: false
+      # Optional: only people with this code can start a run
+      - key: ACCESS_CODE
+        sync: false

@@ -1,0 +1,142 @@
+import json
+import re
+from datetime import date
+
+import pytest
+
+from app import analyze as an, llm, main, search, tagging
+from app.patents import Reader, extract_numbers, normalize, one_per_family, parse
+from app.report import build_pdf
+from app.standards import find_standards
+from tests.fake import get
+
+
+@pytest.fixture(autouse=True)
+def no_keys(monkeypatch):
+    for k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "EPO_OPS_KEY", "EPO_OPS_SECRET", "ACCESS_CODE"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def run(size=60, ai=False, **kw):
+    body = main.RunIn(topic="solid state battery", numbers="US11000001B2, US11000002B2 US11000003B2", grow=True, size=size, **kw)
+    return main.execute(body, extract_numbers(body.numbers)[0], ai, lambda *a: None, reader=Reader(get))
+
+
+def test_numbers():
+    assert normalize("US 10,123,456 B2") == "US10123456B2"
+    assert normalize("2021/0123456") == "US20210123456A1"
+    assert normalize("EP 3 548 995 B1") == "EP3548995B1"
+    assert normalize("WO2020/123456 A1") == "WO2020123456A1"
+    assert normalize("hello") is None
+    assert extract_numbers("US 10,123,456 B2, EP3548995B1\nUS9271753B2 US9737335B2")[0] == ["US10123456B2", "EP3548995B1", "US9271753B2", "US9737335B2"]
+
+
+def test_parse_and_background():
+    r = Reader(get).fetch("US11000003")
+    assert r["claim1"].startswith("A solid state battery comprising") and "suffer from" in r["background"] and "Summary text" not in r["background"]
+    assert set(r["standards"]) == {"UL", "IEC"} and not r["standards"]["UL"]["front"] and len(r["links"]["similar"]) == 12
+
+
+def test_standards():
+    s = find_standards("a 5G NR base station", "per 3GPP TS 38.211 and IEEE 802.11ax, ISO 26262, beneful 1234")
+    assert s["3GPP (4G/5G)"]["front"] and "IEEE 802.11 (Wi-Fi)" in s and "ISO" not in s and "UL" not in s
+
+
+def test_family_merge():
+    a = dict(id="US1234567B2", family=["EP7654321"], depth="full", published="2020", filing="2019-01-01")
+    b = dict(id="EP7654321A1", family=[], depth="full", published="2021", filing="2018-01-01")
+    out, n = one_per_family([a, b])
+    assert n == 1 and out[0]["id"] == "US1234567B2" and out[0]["filing"] == "2018-01-01"
+
+
+def test_windows_and_growth():
+    end = an.cutoff(date(2026, 12, 8))
+    assert an.window("2026-01-01", end) == 5 and an.window("2025-05-01", end) == 4 and an.window("2020-07-01", end) == 0 and an.window("2015-01-01", end) is None
+    assert an.growth([1, 2, 3, 4, 5]) > 0 > an.growth([5, 4, 3, 2, 1]) and an.growth([2] * 5) == 0
+
+
+def test_gap_found():
+    cats = {d: [{"name": f"{d}{i}", "def": "", "terms": ["x"]} for i in range(3)] for d in tagging.DIMS}
+    recs = []
+    for i in range(60):
+        p = i % 3
+        s = (i // 3) % 3
+        if p == 0 and s == 0:
+            s = 1
+        recs.append({"id": f"P{i}", "filing": "2022-01-01", "assignee": f"O{i}", "status": "Active", "cited_by": 0, "standards": {}, "tags": {"problems": [p], "solutions": [s], "technologies": [], "applications": []}})
+    top = an.analyze(recs, cats, [])["gaps"][0]
+    assert (top["a"], top["b"], top["observed"]) == ("problems0", "solutions0", 0) and top["confidence"] == "strong"
+
+
+def test_rules_run_and_pdf():
+    r = run()
+    assert r["analysis"]["n"] == 60 and r["engine"] == "rule-based engine" and set(r["insights"]["charts"]) == set(main.insights.CHARTS)
+    json.dumps(r)
+    assert build_pdf(r)[:4] == b"%PDF"
+
+
+def test_ai_run(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+
+    def fake(prompt, **k):
+        cat = lambda n: [{"name": f"{n} {i}", "def": "d", "terms": [n]} for i in range(5)]  # noqa: E731
+        if prompt.startswith("Build the category"):
+            return {"problems": cat("Prob"), "solutions": cat("Sol")} if '"problems"' in prompt else {"topic": "Solid state battery", "topic_terms": ["solid state battery"], "technologies": cat("Tech"), "applications": cat("App")}
+        if prompt.startswith("Tag each"):
+            if "TECHNOLOGIES" in prompt:
+                assert "Background:" not in prompt  # technology maps must not read the background
+            ids = re.findall(r"^\[(\w+)\]", prompt, re.M)
+            return [{"id": x, "problems": [f"P{int(x[-3]) % 5 + 1}", "P99"], "solutions": ["S1"], "technologies": ["T1", f"T{int(x[-3]) % 5 + 1}"], "applications": ["A2"], "off_topic": x == "US11000001B2"} for x in ids]
+        if "ITEMS" in prompt:
+            return [{"gap_id": "bogus"}]
+        return {"charts": {"quadrant": {"headline": "AI headline", "findings": ["f"], "so_what": "s"}}, "summary": ["AI"], "conclusion": "AI end", "next_steps": ["go"]}
+    monkeypatch.setattr(llm, "ask", fake)
+    r = run(30, True)
+    assert r["engine"] == "Claude" and r["insights"]["conclusion"] == "AI end" and r["insights"]["charts"]["quadrant"]["headline"] == "AI headline"
+    assert "US11000001B2" not in [x["id"] for x in r["records"]]
+
+
+def test_ai_failure_falls_back(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: (_ for _ in ()).throw(llm.LLMError("Claude call failed: the account has no API credit")))
+    r = run(20, True)
+    assert r["engine"] == "rule-based engine" and any("no API credit" in n for n in r["notes"])
+
+
+def test_ops_sampling():
+    class Fake:
+        def search(self, cql, start=1, n=1):
+            y = int(re.search(r'within "(\d{4})', cql).group(1))
+            c = 10 * (y - date.today().year + 10)
+            return c, [f"US{11000000 + (y % 10) * 10 + i % 10}B2" for i in range(min(n, c))]
+    got = search.build_set("solid state battery", [], False, 40, 10, False, lambda *a: None, reader=Reader(get), ops=Fake())
+    assert got["total"] == 550 and got["records"]
+
+
+def test_blocked_stops():
+    from types import SimpleNamespace
+    calls = []
+    rd = Reader(lambda u: calls.append(u) or SimpleNamespace(status_code=503, text=""))
+    ok, bad = rd.fetch_many([f"US1100{i:04d}B2" for i in range(50)])
+    assert not ok and len(calls) <= 12
+
+
+def test_api(monkeypatch):
+    from fastapi.testclient import TestClient
+    c = TestClient(main.app)
+    assert c.get("/").status_code == 200 and c.get("/api/runs/../../etc").status_code == 404
+    assert c.post("/api/runs", json={"topic": "x"}).status_code == 400  # no search provider
+    monkeypatch.setenv("ACCESS_CODE", "s")
+    assert c.post("/api/runs", json={"numbers": "US11000001B2"}).status_code == 401
+    rid = "a" * 32
+    main.save(rid, run(30))
+    assert c.get(f"/api/runs/{rid}").json()["analysis"]["n"] == 30
+    assert c.get(f"/api/runs/{rid}/view", params={"own": "Gamma Motors"}).json()["n"] < 30
+    assert c.get(f"/api/runs/{rid}/view", params={"own": "nobody"}).json()["n"] == 0
+    assert c.get(f"/api/runs/{rid}/report.pdf").content[:4] == b"%PDF"
+
+
+def test_real_markup():
+    from pathlib import Path
+    r = parse((Path(__file__).parent / "real.html").read_text(encoding="utf-8"))
+    assert r["id"] == "US10055028B2" and "End of session" in r["title"] and r["filing"].startswith("20") and len(r["claim1"]) > 80 and r["assignee"] != "Not recorded" and r["cpcs"]
