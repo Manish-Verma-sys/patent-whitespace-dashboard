@@ -111,11 +111,12 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY IF(family_id IN ('-1', '0', ''), publica
 
 
 # ---------------------------------------------------------------- queries
-def write_queries(topic: str) -> list[dict]:
+def write_queries(topic: str, feedback: str = "") -> list[dict]:
     d = llm.ask(f"""You are a patent searcher. Write 6 different advanced queries that together find the patents on this technology: {topic!r}
 Vary the approach: title only, abstract, claims, synonyms and abbreviations, key components or materials, and patent classes. Correct obvious spelling mistakes.
 A query is a list of blocks joined by AND. A block is one field (title, abstract, claims, text or cpc) with words or phrases joined by OR. "text" means title, abstract or claims.
-If the technology joins two subjects, every query needs a block for each. Use word stems without * (for example "orthop" matches orthopedic and orthopaedic). cpc terms are code prefixes such as "A61L27/".
+If the technology joins two subjects, every query needs a block for each. Make each block broad: 6 to 12 alternatives, mostly single words or stems, since a two-word phrase only matches when the words are side by side. "abstract" and "claims" hold only the opening lines, so prefer "text". Use word stems without * (for example "orthop" matches orthopedic and orthopaedic). cpc terms are code prefixes such as "A61L27/".
+{feedback}
 <json>[{{"label": "max 6 words", "blocks": [{{"field": "title", "any": ["term", "two word phrase"]}}, {{"field": "claims", "any": ["..."]}}]}}]</json>""", max_tokens=4000)
     out = []
     for q in d if isinstance(d, list) else []:
@@ -153,6 +154,20 @@ def readable(q: dict) -> str:
     return " AND ".join(f"{f}: ({' OR '.join(t)})" for f, t in q["blocks"])
 
 
+def run(bq: BQ, queries: list[dict], want: int, years: int, note) -> tuple[list, list[dict]]:
+    """Run all queries in one scan. A match from a narrow query counts for more than one from a very broad query."""
+    exprs, params = to_sql(queries)
+    note(f"Running {len(queries)} queries on Google's patent data")
+    k = range(len(exprs))
+    rows = bq.query(f"""WITH m AS (SELECT id, title, {', '.join(f'{e} AS q{i}' for i, e in enumerate(exprs))} FROM {bq.table} WHERE filed >= @since),
+c AS (SELECT *, COUNT(*) OVER () AS total, {', '.join(f'COUNTIF(q{i}) OVER () AS n{i}' for i in k)} FROM m WHERE {' OR '.join(f'q{i}' for i in k)})
+SELECT id, title, total, {', '.join(f'n{i}' for i in k)} FROM c
+ORDER BY {' + '.join(f'IF(q{i}, 1 / LN(n{i} + 3), 0)' for i in k)} DESC, FARM_FINGERPRINT(id) LIMIT {min(1800, want * 12)}""", RUN_CAP, {**params, "since": date.today().year - years})
+    log = [{"label": q["label"], "query": readable(q), "found": int(rows[0][3 + i]) if rows else 0} for i, q in enumerate(queries)]
+    print("bigquery pool", rows[0][2] if rows else 0, "per query", [x["found"] for x in log], flush=True)
+    return rows, log
+
+
 def find(topic: str, want: int, years: int, note, judge, bq: BQ | None = None) -> dict:
     bq = bq or BQ()
     with building:
@@ -163,23 +178,24 @@ def find(topic: str, want: int, years: int, note, judge, bq: BQ | None = None) -
     queries = write_queries(topic)
     if not queries:
         raise BQError("no usable queries were written")
-    exprs, params = to_sql(queries)
-    note(f"Running {len(queries)} queries on Google's patent data")
-    each = ", ".join(f"COUNTIF(q[OFFSET({i})]) OVER () AS n{i}" for i in range(len(exprs)))
-    rows = bq.query(f"""SELECT id, title, (SELECT COUNTIF(x) FROM UNNEST(q) x) AS hits, COUNT(*) OVER () AS total, {each}
-FROM (SELECT id, title, [{', '.join(exprs)}] AS q FROM {bq.table} WHERE filed >= @since)
-WHERE (SELECT LOGICAL_OR(x) FROM UNNEST(q) x)
-ORDER BY hits DESC, FARM_FINGERPRINT(id) LIMIT {min(900, want * 4)}""", RUN_CAP, {**params, "since": date.today().year - years})
+    rows, log = run(bq, queries, want, years, note)
+    thin = [x for x in log if x["found"] < 25]
+    if len(thin) >= 2:  # a searcher would widen these, so do the same once
+        note("Widening the queries that found too little")
+        more = write_queries(topic, "These earlier queries found too few patents. Write broader ones, with simpler and more common words:\n" + "\n".join(f"{x['found']} found: {x['query']}" for x in thin))
+        if more:
+            keep = [q for q, x in zip(queries, log) if x["found"] >= 25]
+            rows, log = run(bq, (keep + more)[:8], want, years, note)
     if not rows:
-        return {"numbers": [], "total": 0, "queries": []}
-    log = [{"label": q["label"], "query": readable(q), "found": int(rows[0][4 + i])} for i, q in enumerate(queries)]
-    print("bigquery pool", rows[0][3], "per query", [x["found"] for x in log], flush=True)
-    good = []
-    for i in range(0, len(rows), 80):  # AI checks titles, best-supported first, until there are enough
+        return {"numbers": [], "total": 0, "queries": log}
+    good, checked = [], 0
+    for i in range(0, len(rows), 100):  # AI checks titles, best-supported first, until there are enough
         if len(good) >= want:
             break
-        note("AI is checking which patents are on topic")
-        part = rows[i:i + 80]
+        part = rows[i:i + 100]
+        note(f"AI is checking titles: {len(good)} on topic so far")
         good += [part[j][0] for j in sorted(judge([r[1] for r in part]))]
+        checked += len(part)
+    print("bigquery titles checked", checked, "on topic", len(good), flush=True)
     nums = [n for n in (normalize(g) for g in good) if n]
-    return {"numbers": list(dict.fromkeys(nums))[:want], "total": int(rows[0][3]), "queries": log}
+    return {"numbers": list(dict.fromkeys(nums))[:want], "total": int(rows[0][2]), "checked": checked, "queries": log}

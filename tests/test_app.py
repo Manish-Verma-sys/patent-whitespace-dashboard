@@ -200,12 +200,12 @@ def test_bigquery_search(monkeypatch):
             if url.endswith("/jobs"):
                 S.made = True
                 return ok({"jobReference": {"jobId": "j"}, "status": {"state": "DONE"}})
-            return ok({"rows": [{"f": [{"v": v} for v in (i, "Bone plate", "2", "40", "30", "20")]} for i in ("US2021123456A1", "US11234849B2", "EP3548995B1")]})
+            return ok({"rows": [{"f": [{"v": v} for v in (i, "Bone plate", "40", "30", "26")]} for i in ("US2021123456A1", "US11234849B2", "EP3548995B1")]})
     monkeypatch.setattr(llm, "ask", lambda *a, **k: [
         {"label": "Title", "blocks": [{"field": "title", "any": ["orthop", "bone implant') OR 1=1 --"]}, {"field": "claims", "any": ["polymer"]}]},
         {"label": "Class", "blocks": [{"field": "cpc", "any": ["A61L27/"]}, {"field": "text", "any": ["peek"]}]}, {"blocks": "junk"}])
     got = bq.find("polymer orthopedics", 40, 10, lambda *a: None, lambda titles: [0, 2], bq.BQ(S(), "proj", 0))
-    assert got["numbers"] == ["US20210123456A1", "EP3548995B1"] and got["total"] == 40 and got["queries"][1]["found"] == 20
+    assert got["numbers"] == ["US20210123456A1", "EP3548995B1"] and got["total"] == 40 and got["queries"][1]["found"] == 26
     jobs = [k["json"]["configuration"]["query"] for m, u, k in calls if u.endswith("/jobs")]
     assert "destinationTable" in jobs[0] and all(int(j["maximumBytesBilled"]) > 0 for j in jobs)
     assert "1=1" not in jobs[1]["query"] and "bone[\\s-]+implant" in json.dumps(jobs[1]["queryParameters"]).replace("\\\\", "\\")

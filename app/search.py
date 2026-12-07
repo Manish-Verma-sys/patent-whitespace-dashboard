@@ -138,7 +138,7 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
     pool, problem = None, []
     if found and bq.key():
         try:
-            pool = bq.find(topic, want, years, note, lambda titles: gazette.judge(topic, titles))
+            pool = bq.find(topic, want, years, note, lambda titles: gazette.judge(topic, titles, True))
         except Exception as e:  # noqa: BLE001
             print("bigquery failed", repr(e)[:300], flush=True)
             problem = [f"Google's patent database could not be used ({e if isinstance(e, bq.BQError) else type(e).__name__}), so the USPTO Gazette was used."]
@@ -146,8 +146,14 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
         note(f"Reading {len(pool['numbers'])} patents on Google Patents")
         recs, failed = reader.fetch_many(pool["numbers"], lambda n: note(f"Reading patents: {n} of {len(pool['numbers'])}", n / len(pool["numbers"])))
         if len(recs) >= 5:
-            return {"records": recs, "failed": failed, "queries": pool["queries"], "total": pool["total"], "notes": [],
-                    "method": f"Google Patents data: {len(pool['queries'])} advanced queries found {pool['total']:,} patent families; the best-supported on-topic ones were read"}
+            notes = []
+            if len(recs) < want * 0.9:  # too few matched: add close relatives, so the maps have enough to show
+                start = len(recs)
+                recs, bad = expand(recs, topic, [], want, years, reader, note, pick)
+                failed += bad
+                notes = [f"The search gave {start} patents. {len(recs) - start} more came from their citations and similar documents."] if len(recs) > start else []
+            return {"records": recs, "failed": failed, "queries": pool["queries"], "total": pool["total"], "notes": notes,
+                    "method": f"Google Patents data: {len(pool['queries'])} advanced queries found {pool['total']:,} patent families. AI checked the {pool['checked']:,} best-matching titles and kept the on-topic ones"}
     if found:
         s = gazette.find(topic, note)
         numbers, terms, grow = s["numbers"], s["terms"], True
