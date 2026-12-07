@@ -161,7 +161,10 @@ async def read_file(file: UploadFile = File(...)):
         good, bad = numbers_from_file(file.filename or "", raw)
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "This file could not be read. Use .xlsx, .csv or .txt.")
-    return {"numbers": good, "rejected": bad[:20]}
+    total = len(good)
+    if total > MAX_SET:  # take an even spread, not just the top of the list
+        good = [good[int(i * total / MAX_SET)] for i in range(MAX_SET)]
+    return {"numbers": good, "found": total, "rejected": bad[:20]}
 
 
 @app.post("/api/runs")
@@ -173,7 +176,7 @@ def start(body: RunIn, request: Request, x_access_code: str = Header("")):
     if not numbers and not body.topic.strip():
         raise HTTPException(400, "Enter a technology or at least one publication number.")
     if not numbers and not (OPS.ready() or ai_left()):
-        raise HTTPException(400, "Technology search is not switched on for this server yet. Add one or more starting patents and the app will grow the set from them.")
+        raise HTTPException(400, "Add patents for this technology first: open the Google Patents search below, download the CSV and load it here, or type a few patent numbers.")
     if len(numbers) > MAX_SET:
         raise HTTPException(400, f"{len(numbers)} numbers found. The limit is {MAX_SET} per run.")
     ip = request.client.host if request.client else "?"

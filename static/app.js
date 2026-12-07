@@ -25,8 +25,9 @@ async function landing(error) {
   <div id="err" class="err" role="alert" ${error ? "" : "hidden"}>${esc(error)}</div>
   <form id="f"><div class="tabs" role="tablist"><button type="button" role="tab" data-t="tech" aria-selected="true">Technology</button><button type="button" role="tab" data-t="nums" aria-selected="false">Publication numbers</button></div>
   <div data-p="tech"><div class="field"><label for="topic">Technology</label><input type="text" id="topic" maxlength="200" placeholder="Sulfide solid-state battery" autocomplete="off"></div>
-  <div class="field"><label for="seeds">Starting patents${open ? " (optional)" : ""}</label><input type="text" id="seeds" placeholder="US10123456B2, EP3548995B1" autocomplete="off"><p class="small">${open ? "If you add some, the set grows from their citations and similar documents." : "Add 3 to 5 patents you know. The set grows from their citations and similar documents."}</p></div></div>
-  <div data-p="nums" hidden><div class="field"><label for="nums">Publication numbers</label><textarea id="nums" placeholder="One per line, or separated by commas"></textarea><p class="small">Up to ${st.max}. Or <button type="button" class="link" id="up">load an Excel or CSV file</button>. <span id="upmsg" role="status"></span></p><input type="file" id="file" accept=".xlsx,.xlsm,.csv,.txt" hidden></div>
+  ${open ? "" : `<div class="field"><b>Get the patents for it</b><ol><li><a id="gp" href="https://patents.google.com/" target="_blank" rel="noopener">Open this search on Google Patents</a></li><li>Choose Download, then CSV (sign in to Google if it asks)</li><li><button type="button" class="link" data-up="seeds">Load the CSV here</button></li></ol></div>`}
+  <div class="field"><label for="seeds">${open ? "Starting patents (optional)" : "Or type 3 to 5 patents you know"}</label><textarea id="seeds" style="min-height:${open ? 46 : 72}px" placeholder="US11271246B2, US12113210B2"></textarea><p class="small"><span data-msg="seeds" role="status"></span> With fewer than 20 patents, the set grows from their citations and similar documents.</p></div></div>
+  <div data-p="nums" hidden><div class="field"><label for="nums">Publication numbers</label><textarea id="nums" placeholder="One per line, or separated by commas"></textarea><p class="small">Up to ${st.max}. Or <button type="button" class="link" data-up="nums">load an Excel or CSV file</button>. <span data-msg="nums" role="status"></span></p><input type="file" id="file" accept=".xlsx,.xlsm,.csv,.txt" hidden></div>
   <div class="field"><label class="check"><input type="checkbox" id="grow"><span>Add related patents until the set reaches the size below</span></label></div></div>
   <div class="row field"><div><label for="size">Set size</label><select id="size"><option>40</option><option selected>80</option><option>150</option></select></div><div><label for="years">Go back</label><select id="years"><option value="7">7 years</option><option value="10" selected>10 years</option><option value="15">15 years</option></select></div></div>
   ${st.code ? `<div class="field"><label for="code">Access code</label><input type="password" id="code" autocomplete="off"></div>` : ""}
@@ -34,13 +35,16 @@ async function landing(error) {
   <p class="small" style="margin-top:12px">${st.ai_available ? `${esc(st.ai)} reads each patent and writes the insights. A run takes a few minutes.` : "No AI is available right now, so tagging and insights use the simpler rule-based engine."}</p></form></main><div class="plat">${plat()}</div></div>`;
   let tab = "tech";
   app.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { tab = b.dataset.t; app.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-selected", x === b)); app.querySelectorAll("[data-p]").forEach(p => p.hidden = p.dataset.p !== tab); });
-  $("#up").onclick = () => $("#file").click();
-  $("#file").onchange = async e => { const fd = new FormData(); if (!e.target.files[0]) return; fd.append("file", e.target.files[0]); try { const d = await api("/api/numbers", { method: "POST", body: fd }); $("#nums").value = d.numbers.join("\n"); $("#upmsg").textContent = `${d.numbers.length} numbers loaded.`; } catch (x) { $("#upmsg").textContent = x.message; } };
+  let into = "nums"; const say = t => $(`[data-msg=${into}]`).textContent = t;
+  app.querySelectorAll("[data-up]").forEach(b => b.onclick = () => { into = b.dataset.up; $("#file").value = ""; $("#file").click(); });
+  $("#file").onchange = async e => { const fd = new FormData(); if (!e.target.files[0]) return; fd.append("file", e.target.files[0]); try { const d = await api("/api/numbers", { method: "POST", body: fd }); $("#" + into).value = d.numbers.join("\n"); say(d.found > d.numbers.length ? `${d.found} patents found. An even spread of ${d.numbers.length} was taken.` : `${d.numbers.length} patents loaded.`); } catch (x) { say(x.message); } };
+  const link = () => { const g = $("#gp"), t = $("#topic").value.trim(); if (g) g.href = "https://patents.google.com/" + (t ? `?q=(${encodeURIComponent(t)})&country=US,EP,WO&language=ENGLISH&after=filing:${new Date().getFullYear() - +$("#years").value}0101` : ""); };
+  $("#topic").oninput = $("#years").onchange = link;
   $("#f").onsubmit = async e => {
     e.preventDefault(); $("#go").disabled = true; $("#err").hidden = true;
     const t = tab === "tech", numbers = t ? $("#seeds").value : $("#nums").value;
     try {
-      const d = await api("/api/runs", { method: "POST", headers: { "content-type": "application/json", "x-access-code": $("#code")?.value || "" }, body: JSON.stringify({ topic: t ? $("#topic").value : "", numbers, grow: t ? !!numbers.trim() : $("#grow").checked, size: +$("#size").value, years: +$("#years").value }) });
+      const d = await api("/api/runs", { method: "POST", headers: { "content-type": "application/json", "x-access-code": $("#code")?.value || "" }, body: JSON.stringify({ topic: t ? $("#topic").value : "", numbers, grow: t ? numbers.trim().split(/[\n;]+|,(?!\d{3}\b)/).filter(x => x.trim()).length < 20 && !!numbers.trim() : $("#grow").checked, size: +$("#size").value, years: +$("#years").value }) });
       location.hash = d.id;
     } catch (x) { $("#err").textContent = x.message; $("#err").hidden = false; $("#go").disabled = false; }
   };

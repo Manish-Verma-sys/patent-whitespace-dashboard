@@ -140,3 +140,10 @@ def test_real_markup():
     from pathlib import Path
     r = parse((Path(__file__).parent / "real.html").read_text(encoding="utf-8"))
     assert r["id"] == "US10055028B2" and "End of session" in r["title"] and r["filing"].startswith("20") and len(r["claim1"]) > 80 and r["assignee"] != "Not recorded" and r["cpcs"]
+
+
+def test_google_csv():
+    from app.patents import numbers_from_file
+    raw = b"search URL:,https://patents.google.com/?q=x\nid,title,assignee,inventor/author,priority date,filing/creation date,publication date,grant date,result link\nUS-11271246-B2,\"Sulfide, solid 12345678\",Idemitsu,A,2015-01-01,2016-01-01,2022-03-08,2022-03-08,https://patents.google.com/patent/US11271246B2/en\nUS-2021123456-A1,T,B,C,2019-02-02,2019-02-02,2021-01-01,,u\nEP-3548995-B1,T,B,C,2019-02-02,2019-02-02,2021-01-01,,u\n"
+    assert numbers_from_file("gp.csv", raw)[0] == ["US11271246B2", "US20210123456A1", "EP3548995B1"]
+    assert numbers_from_file("a.txt", b"11271246\n10879561")[0] == ["US11271246", "US10879561"]

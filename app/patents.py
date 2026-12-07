@@ -7,6 +7,7 @@ site says it is busy (429/503) we back off, and after repeated refusals we stop 
 """
 from __future__ import annotations
 
+import csv
 import io
 import re
 import threading
@@ -70,16 +71,20 @@ def extract_numbers(text: str) -> tuple[list[str], list[str]]:
 
 
 def numbers_from_file(name: str, raw: bytes) -> tuple[list[str], list[str]]:
+    """Scan every cell. Google Patents CSV exports also hold dates and titles, so when any cell carries a
+    country code, bare numbers are ignored."""
     if (name or "").lower().endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        cells = []
-        for ws in wb.worksheets:
-            for row in ws.iter_rows(values_only=True, max_row=5000, max_col=40):
-                cells += [str(v) for v in row if v is not None and len(str(v)) < 40]
-        good, _ = extract_numbers("\n".join(cells))
-        return good, []
-    return extract_numbers(raw.decode("utf-8-sig", errors="ignore"))
+        cells = [str(v) for ws in wb.worksheets for row in ws.iter_rows(values_only=True, max_row=5000, max_col=40) for v in row if v is not None]
+    else:
+        text = raw.decode("utf-8-sig", errors="ignore")
+        cells = [c for row in csv.reader(io.StringIO(text)) for c in row]
+    cells = [c.strip() for c in cells if len(c) < 40 and not re.match(r"^\s*\d{4}-\d\d-\d\d", c)]
+    coded = [n for c in cells if re.match(r"^[A-Za-z]{2}[\s-]?[A-Za-z]{0,2}\d", c) and (n := normalize(c))]
+    if coded:
+        return list(dict.fromkeys(coded)), []
+    return extract_numbers("\n".join(cells))
 
 
 def candidates(num: str) -> list[str]:
