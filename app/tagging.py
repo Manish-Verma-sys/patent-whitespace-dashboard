@@ -71,8 +71,16 @@ PATENTS
     rule = ("Give every technology that is a real element of the claims or abstract, usually 1 to 3 codes (4 at most). Most inventions combine technologies, and the analysis depends on seeing the combinations. Use [] only when none fits."
             if dims == ("technologies",) else "Give 1 or 2 codes per list (3 at most), only where the patent is really about it. Use [] when none fits. Judge what is claimed, not passing mentions.")
     batches = [recs[i:i + 10] for i in range(0, len(recs), 10)]
-    with ThreadPoolExecutor(4 if llm.provider() == "claude" else 1) as ex:
-        for rows in ex.map(work, batches):
+
+    def safe(batch):
+        for attempt in range(2):
+            try:
+                return work(batch)
+            except llm.LLMError:
+                if attempt:
+                    return []
+    with ThreadPoolExecutor(4 if llm.provider() == "claude" else 2) as ex:
+        for rows in ex.map(safe, batches):
             for row in rows:
                 if not isinstance(row, dict):
                     continue
@@ -86,19 +94,46 @@ PATENTS
 
 def _clean(items):
     out = []
-    for c in items or []:
+    if isinstance(items, dict):  # {"Name": {...}} or {"Name": "definition"}
+        items = [{"name": k, **(v if isinstance(v, dict) else {"def": v})} for k, v in items.items()]
+    for c in items if isinstance(items, list) else []:
+        if isinstance(c, str):
+            c = {"name": c.split(":")[0], "def": c.partition(":")[2].strip()}
+        if isinstance(c, dict) and not c.get("name"):
+            c = {**c, "name": c.get("category") or c.get("label") or c.get("title")}
         if isinstance(c, dict) and c.get("name"):
-            out.append({"name": str(c["name"])[:60], "def": str(c.get("def", ""))[:180], "terms": [str(t)[:50] for t in c.get("terms") or []][:3] or [str(c["name"])]})
+            out.append({"name": str(c["name"])[:60], "def": str(c.get("def", ""))[:180], "terms": [str(t)[:50] for t in (c.get("terms") if isinstance(c.get("terms"), list) else [])][:3] or [str(c["name"])]})
     return out[:12]
 
 
 def tag_ai(recs, topic, note):
     note("AI is reading the patents to define categories", 0.1)
+
+    def lists(kind, dims):
+        """Ask up to three times; keep the best version of each list, since a lighter model can return a partial one."""
+        best, extra = {d: [] for d in dims}, {}
+        for attempt in range(3):
+            try:
+                d = _taxonomy(recs, topic, kind)
+            except llm.LLMError:
+                if attempt == 2 and not all(len(v) > 2 for v in best.values()):
+                    raise
+                continue
+            if isinstance(d, list):
+                d = next((x for x in d if isinstance(x, dict)), {})
+            extra = extra or d
+            for k in dims:
+                got = _clean(d.get(k))
+                if len(got) > len(best[k]):
+                    best[k] = got
+            if all(len(v) > 2 for v in best.values()):
+                break
+            print("category lists incomplete", {k: len(v) for k, v in best.items()}, list(d)[:8], flush=True)
+        return best, extra
     with ThreadPoolExecutor(2) as ex:
-        a, b = ex.submit(_taxonomy, recs, topic, "ps"), ex.submit(_taxonomy, recs, topic, "ta")
-        a, b = a.result(), b.result()
-    cats = {"problems": _clean(a.get("problems")), "solutions": _clean(a.get("solutions")),
-            "technologies": _clean(b.get("technologies")), "applications": _clean(a.get("applications"))}
+        a, b = ex.submit(lists, "ps", ("problems", "solutions", "applications")), ex.submit(lists, "ta", ("technologies",))
+        (a, _), (tech, b) = a.result(), b.result()
+    cats = {"problems": a["problems"], "solutions": a["solutions"], "technologies": tech["technologies"], "applications": a["applications"]}
     if any(len(v) < 2 for v in cats.values()):
         raise llm.LLMError("The AI returned too few categories")
     note("AI is tagging problems, solutions and applications", 0.4)

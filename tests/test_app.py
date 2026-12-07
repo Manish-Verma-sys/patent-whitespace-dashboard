@@ -209,3 +209,18 @@ def test_bigquery_search(monkeypatch):
     jobs = [k["json"]["configuration"]["query"] for m, u, k in calls if u.endswith("/jobs")]
     assert "destinationTable" in jobs[0] and all(int(j["maximumBytesBilled"]) > 0 for j in jobs)
     assert "1=1" not in jobs[1]["query"] and "bone[\\s-]+implant" in json.dumps(jobs[1]["queryParameters"]).replace("\\\\", "\\")
+
+
+def test_partial_category_lists_are_retried(monkeypatch):
+    full = [{"name": f"C{i}", "def": "d", "terms": ["x"]} for i in range(5)]
+    n = {"ps": 0}
+
+    def tax(recs, topic, kind):
+        if kind == "ta":
+            return {"topic": "T", "technologies": ["Alpha: one", "Beta", "Gamma"]}
+        n["ps"] += 1
+        return {"problems": full, "solutions": full} if n["ps"] == 1 else {"problems": [], "solutions": full, "applications": {"Spine": "x", "Knee": "y", "Hip": "z"}}
+    monkeypatch.setattr(tagging, "_taxonomy", tax)
+    monkeypatch.setattr(tagging, "_tag", lambda recs, cats, dims, text: {r["id"]: {**{d: [0] for d in dims}} for r in recs})
+    cats, kept, topic, _ = tagging.tag_ai([{"id": "A"}], "t", lambda *a: None)
+    assert n["ps"] == 2 and len(cats["problems"]) == 5 and cats["technologies"][0] == {"name": "Alpha", "def": "one", "terms": ["Alpha"]} and len(cats["applications"]) == 3
