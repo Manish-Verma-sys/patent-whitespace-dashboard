@@ -126,7 +126,7 @@ Return only publication numbers you actually saw in search results.""" if web el
            "List US patents you are confident exist, from different owners, recent where possible. Each number will be checked against the real record.")
     d = llm.ask(f"""Find patents on this technology: {topic!r}
 {how}
-<json>{{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}}</json>""", web=web, deep=not web, max_tokens=6000)
+<json>{{"numbers": ["US...B2", up to 30], "terms": ["6-12 lower-case synonyms or core phrases that an on-topic title or abstract would contain"]}}</json>""", web=web, deep=not web and llm.provider() == "claude", max_tokens=6000)
     nums = [n for n in (normalize(str(x)) for x in d.get("numbers", [])) if n]
     return {"numbers": list(dict.fromkeys(nums))[:30], "terms": [str(t).lower() for t in d.get("terms", [])][:12]}
 
