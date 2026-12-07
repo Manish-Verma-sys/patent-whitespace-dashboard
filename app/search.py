@@ -27,7 +27,7 @@ wherein first second plurality therefor therein and/or technology technologies p
 
 def words(t: str) -> list[str]:
     out = []
-    for w in re.findall(r"[a-z][a-z0-9]+(?:-[a-z0-9]+)*", (t or "").lower()):
+    for w in re.findall(r"[a-z][a-z0-9]+", (t or "").lower()):
         w = re.sub(r"(?<=[a-z]{3})ies$", "y", w)
         w = re.sub(r"(?<=[a-z]{3})(?<!s)s$", "", w)
         if w not in STOP and len(w) > 1:
@@ -155,6 +155,21 @@ class Topic:
         return sum(1 for w in self.w if w in ws) >= max(1, min(3, len(self.w) // 4))
 
 
+def _varied(pool: list[str], info: dict, recs: list[dict], k: int) -> list[str]:
+    """Walk the ranked pool, holding back titles that nearly repeat ones already in the set, so it covers the field."""
+    seen, out, held = [set(words(r["title"])) for r in recs], [], []
+    for b in pool[:250]:
+        t = set(words(info[b]["title"]))
+        if sum(len(t & s) >= 0.75 * len(t | s) for s in seen) >= 2:
+            held.append(b)
+            continue
+        seen.append(t)
+        out.append(b)
+        if len(out) == k:
+            break
+    return out or held[:k]
+
+
 def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: int, reader: Reader, note) -> tuple[list[dict], list[str]]:
     prof = Topic(topic, terms, seeds)
     have = {base_no(r["id"]) for r in seeds}
@@ -172,18 +187,18 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
                         votes[b] += w
                         info.setdefault(b, x)
     collect(seeds)
-    for _ in range(14):
+    for _ in range(22):
         if len(recs) >= want or reader.refusals >= 8:
             break
         pool = [b for b in votes if b not in have and b not in tried and b not in fams]
         pool.sort(key=lambda b: -(prof.score(info[b]["title"]) * (1 + 0.35 * math.log1p(votes[b]))))
-        batch = pool[:min(12, want - len(recs) + 3)]
+        batch = _varied(pool, info, recs, min(12, want - len(recs) + 3))
         if not batch:
             break
         tried.update(batch)
         new, bad = reader.fetch_many([info[b]["pub"] for b in batch])
         failed += bad
-        good = [r for r in new if prof.on_topic(r) and base_no(r["id"]) not in fams]
+        good = [r for r in new if prof.on_topic(r) and base_no(r["id"]) not in fams and (r["filing"] or "9") >= since]
         for r in good:
             have.add(base_no(r["id"]))
             fams |= set(r["family"])

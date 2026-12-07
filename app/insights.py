@@ -44,7 +44,7 @@ def rules(a: dict) -> dict:
     o = a["owners"]
     block("owner_tech", f"The top three owners hold {a['top3_share'] * 100:.0f}% of the set." if o else "Owners are not recorded.",
           [f"{n}: {k} inventions." for n, k in o[:3]] + [f"{a['owner_count']} different owners in total."], "Blank cells in a strong owner's row show where that competitor is not filing.")
-    ops = [{"gap_id": x["id"], "name": f"{x['a']} + {x['b']}", "verdict": "investigate",
+    ops = [{"gap_id": x["id"], "name": f"{x['a']} + {x['b']}", "verdict": "not reviewed by AI",
             "why_open": f"Both sides are active, but only {x['observed']} of an expected {x['expected']} inventions combine them.", "hypothesis": "", "first_experiment": "", "obstacles": "", "nearest": x["near"]} for x in g]
     names = [x["name"] for x in ops[:3]]
     return {"engine": "rule-based engine", "charts": out, "opportunities": ops,

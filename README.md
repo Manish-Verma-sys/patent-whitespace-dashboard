@@ -9,7 +9,7 @@ Enter a technology or a list of publication numbers. The app reads the patents, 
 | Opportunity quadrant: whitespace, niche, highly crowded, less crowded | Patent density against five-year filing growth |
 | Problem x solution | Title, abstract, claims, background |
 | Technology x technology | Title, abstract, claims |
-| Technology x application | Title, abstract, claims |
+| Technology x application | Technologies: title, abstract, claims. Applications: background too |
 | Technology x standard | Standards mentioned anywhere in the text (not a claim of essentiality) |
 | Filing trend, owners x technologies | Record data |
 

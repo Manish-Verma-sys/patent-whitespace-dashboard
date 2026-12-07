@@ -81,7 +81,7 @@ def test_ai_run(monkeypatch):
     def fake(prompt, **k):
         cat = lambda n: [{"name": f"{n} {i}", "def": "d", "terms": [n]} for i in range(5)]  # noqa: E731
         if prompt.startswith("Build the category"):
-            return {"problems": cat("Prob"), "solutions": cat("Sol")} if '"problems"' in prompt else {"topic": "Solid state battery", "topic_terms": ["solid state battery"], "technologies": cat("Tech"), "applications": cat("App")}
+            return {"problems": cat("Prob"), "solutions": cat("Sol"), "applications": cat("App")} if '"problems"' in prompt else {"topic": "Solid state battery", "topic_terms": ["solid state battery"], "technologies": cat("Tech")}
         if prompt.startswith("Tag each"):
             if "TECHNOLOGIES" in prompt:
                 assert "Background:" not in prompt  # technology maps must not read the background

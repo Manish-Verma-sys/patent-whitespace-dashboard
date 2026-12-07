@@ -140,7 +140,7 @@ def build_pdf(run: dict) -> bytes:
         f += [Spacer(1, 3), ch, Spacer(1, 8), KeepTogether(insight(ins["charts"][k]))]
     f += [PageBreak(), P("How to read this report", h2)]
     for s in [f"Growth uses the five complete 12-month filing windows up to {a['cutoff']}. Newer filings are mostly unpublished.",
-              "Problems and solutions were read from title, abstract, claims and background. Technologies and applications were read from title, abstract and claims only.",
+              "Problems, solutions and applications were read from title, abstract, claims and background. Technologies were read from title, abstract and claims only.",
               "A standards citation is a mention in the patent text, not a declaration that the patent is essential.",
               "This is a sample, not a full search. It is research support, not a freedom-to-operate or legal opinion."] + run["notes"]:
         f.append(Paragraph(escape(s), bullet, bulletText="•"))

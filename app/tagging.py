@@ -1,8 +1,8 @@
 """Read each patent and tag it with problems, solutions, technologies and applications.
 
 Evidence rule (kept strictly separate, two different AI reads):
-  problems, solutions       <- title, abstract, claims and background
-  technologies, applications <- title, abstract and claims only
+  problems, solutions, applications <- title, abstract, claims and background
+  technologies                      <- title, abstract and claims only
 """
 from __future__ import annotations
 
@@ -36,12 +36,12 @@ def _taxonomy(recs, topic, kind):
     sample = [recs[int(i * step)] for i in range(min(n, 70)) if int(i * step) < n]
     if kind == "ps":
         body = "\n\n".join(f"{r['title']}\nAbstract: {_clip(r['abstract'], 60)}\nBackground: {_clip(r['background'], 110)}" for r in sample)
-        spec = f""""problems": [{lo}-{hi} technical problems these patents try to solve], "solutions": [{lo}-{hi} solution mechanisms they use]"""
-        rule = "A problem is a technical shortcoming (for example 'Dendrite growth at high current'), never a topic. A solution is a mechanism (for example 'Graded interface coating'), never a benefit."
+        spec = f""""problems": [{lo}-{hi} technical problems these patents try to solve], "solutions": [{lo}-{hi} solution mechanisms they use], "applications": [{max(4, lo - 1)}-{hi - 1} end uses or industries]"""
+        rule = "A problem is a technical shortcoming (for example 'Dendrite growth at high current'), never a topic. Applications are the products or industries where the invention is used. A solution is a mechanism (for example 'Graded interface coating'), never a benefit."
     else:
         body = "\n\n".join(f"{r['title']}\nAbstract: {_clip(r['abstract'], 70)}\nClaim: {_clip(r['claim1'], 60)}" for r in sample)
-        spec = f""""topic": "2-6 word name of the field", "topic_terms": [2-3 search phrases for the whole field], "technologies": [{lo}-{hi} technology building blocks], "applications": [{max(4, lo - 1)}-{hi - 1} end uses or industries]"""
-        rule = "Technologies are sub-technologies or components an engineer would name a team after. Applications are where the invention is used. Do not use the whole field as a category."
+        spec = f""""topic": "2-6 word name of the field", "topic_terms": [2-3 search phrases for the whole field], "technologies": [{lo}-{hi} technology building blocks]"""
+        rule = "Technologies are sub-technologies or components an engineer would name a team after. Do not use the whole field as a category."
     return llm.ask(f"""Build the category list for a whitespace analysis of {n} patents{f' on {topic!r}' if topic else ''}.
 {rule}
 Categories must be specific to this field, distinct from each other, at a similar level of detail, and each should fit several patents (roughly 5% to 45%).
@@ -96,13 +96,13 @@ def tag_ai(recs, topic, note):
         a, b = ex.submit(_taxonomy, recs, topic, "ps"), ex.submit(_taxonomy, recs, topic, "ta")
         a, b = a.result(), b.result()
     cats = {"problems": _clean(a.get("problems")), "solutions": _clean(a.get("solutions")),
-            "technologies": _clean(b.get("technologies")), "applications": _clean(b.get("applications"))}
+            "technologies": _clean(b.get("technologies")), "applications": _clean(a.get("applications"))}
     if any(len(v) < 2 for v in cats.values()):
         raise llm.LLMError("The AI returned too few categories")
-    note("AI is tagging problems and solutions", 0.4)
-    ps = _tag(recs, cats, ("problems", "solutions"), _deep)
-    note("AI is tagging technologies and applications", 0.75)
-    ta = _tag(recs, cats, ("technologies", "applications"), _front)
+    note("AI is tagging problems, solutions and applications", 0.4)
+    ps = _tag(recs, cats, ("problems", "solutions", "applications"), _deep)
+    note("AI is tagging technologies", 0.75)
+    ta = _tag(recs, cats, ("technologies",), _front)
     if len(ta) < 0.7 * len(recs) or len(ps) < 0.7 * len(recs):
         raise llm.LLMError("The AI tagged too few patents")
     kept = []
@@ -110,7 +110,7 @@ def tag_ai(recs, topic, note):
         p, t = ps.get(r["id"], {}), ta.get(r["id"], {})
         if t.get("off_topic"):
             continue
-        kept.append({**r, "tags": {d: (p if d in ("problems", "solutions") else t).get(d, []) for d in DIMS}, "why": p.get("why", "")})
+        kept.append({**r, "tags": {d: (t if d == "technologies" else p).get(d, []) for d in DIMS}, "why": p.get("why", "")})
     return cats, kept, str(b.get("topic") or topic)[:80], [str(x)[:60] for x in b.get("topic_terms") or []][:3]
 
 
@@ -158,6 +158,9 @@ determining determined generating generate obtain obtaining response plurality d
 it selected more less about over under through during after before wherein thereby capable storing store stored executed execute""".split())
 
 
+GENERIC = set(words("ray cuk cukα mass weight mole ratio range value amount example number formula following satisfy excellent high low good problem object same general preferably"))
+
+
 def _phrases(recs, topic="", n=10):
     use = re.compile("|".join(APPS.values()), re.I)  # end uses belong to the application list, not here
     core = set(words(topic))
@@ -180,10 +183,13 @@ def _phrases(recs, topic="", n=10):
         df.update(seen)
     need = max(2, round(0.04 * N))
     cand = sorted((g for g, c in df.items() if need <= c <= 0.5 * N), key=lambda g: -df[g] * (1.35 if len(g) == 3 else 1))[:400]
+    wdf = Counter(w for s in per for w in {w for g in s for w in g})
     docs = {g: {i for i, s in enumerate(per) if g in s} for g in cand}
     picked = []
     for g in cand:
-        if use.search(show[g].most_common(1)[0][0]) or set(g) <= core:
+        label = show[g].most_common(1)[0][0]
+        # skip end uses, verb phrases, and phrases built only from words nearly every patent in the set uses
+        if use.search(label) or re.search(r"ing\b|ed\b", label.split()[0]) or set(g) & GENERIC or not any(w not in core and wdf[w] < 0.45 * N for w in g):
             continue
         if all(len(docs[g] & docs[p]) / len(docs[g] | docs[p]) < 0.5 and len(set(g) & set(p)) < min(len(g), len(p)) for p in picked):
             picked.append(g)
@@ -207,7 +213,7 @@ def tag_rules(recs, topic, note):
     front = lambda r: f"{r['title']} {r['abstract']} {r['claim1']}"  # noqa: E731
     lex("problems", PROBLEMS, lambda r: front(r) + " " + r["background"], 10, 2)
     lex("solutions", SOLUTIONS, lambda r: front(r) + " " + r["background"], 10, 2)
-    lex("applications", APPS, front, 9, 2)
+    lex("applications", APPS, lambda r: front(r) + " " + r["background"], 9, 2)
     ph = _phrases(recs, topic)
     cats["technologies"] = [{"name": p[0].upper() + p[1:], "def": "Recurring phrase in titles, abstracts and claims", "terms": [p]} for p, _ in ph]
     hits["technologies"] = [[j for j, (_, d) in enumerate(ph) if i in d][:4] for i in range(len(recs))]

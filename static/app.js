@@ -92,7 +92,7 @@ const SECT = [
   ["quadrant", "Opportunity quadrant", "Density against five-year filing growth. Upper left is the space to scout: few patents, and filings are rising faster than in the rest of the field."],
   ["problem_solution", "Problem and solution", "Which mechanisms are used against which problems. Read from title, abstract, claims and background."],
   ["tech_tech", "Technology and technology", "Which technologies are combined in one invention. Read from title, abstract and claims only. The diagonal is each technology's total."],
-  ["tech_app", "Technology and application", "Where each technology is being used. Read from title, abstract and claims."],
+  ["tech_app", "Technology and application", "Where each technology is being used. Applications also draw on the background text."],
   ["tech_standard", "Technology and standards", "Which standards these patents mention anywhere in their text. A mention does not make a patent standard-essential."],
   ["trend", "Filing trend", "Filings in the last five complete 12-month windows. Applications publish about 18 months after filing, so newer ones are shown apart and left out of growth."],
   ["owner_tech", "Owners and technologies", "Where the ten largest owners file, and where they do not."]];
