@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from datetime import date
 
-from . import gazette, llm
+from . import bq, gazette, llm
 from .analyze import owner
 from .patents import Blocked, Reader, base_no
 
@@ -135,6 +135,19 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
     reader = reader or Reader()
     terms, found = [], not numbers
     pick = (lambda titles: gazette.judge(topic, titles)) if use_ai and llm.provider() and topic else None
+    pool, problem = None, []
+    if found and bq.key():
+        try:
+            pool = bq.find(topic, want, years, note, lambda titles: gazette.judge(topic, titles))
+        except Exception as e:  # noqa: BLE001
+            print("bigquery failed", repr(e)[:300], flush=True)
+            problem = [f"Google's patent database could not be used ({e if isinstance(e, bq.BQError) else type(e).__name__}), so the USPTO Gazette was used."]
+    if pool and len(pool["numbers"]) >= 5:
+        note(f"Reading {len(pool['numbers'])} patents on Google Patents")
+        recs, failed = reader.fetch_many(pool["numbers"], lambda n: note(f"Reading patents: {n} of {len(pool['numbers'])}", n / len(pool["numbers"])))
+        if len(recs) >= 5:
+            return {"records": recs, "failed": failed, "queries": pool["queries"], "total": pool["total"], "notes": [],
+                    "method": f"Google Patents data: {len(pool['queries'])} advanced queries found {pool['total']:,} patent families; the best-supported on-topic ones were read"}
     if found:
         s = gazette.find(topic, note)
         numbers, terms, grow = s["numbers"], s["terms"], True
@@ -152,4 +165,5 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
         failed += bad
         out = {"method": "Google Patents records. Starting patents from the USPTO Gazette (last 52 weeks), then their citations and similar documents" if found else "Google Patents, your patents plus their citations and similar documents",
                "notes": ["This set grew along citations, so it follows the starting patents. Filing trends are indicative, not a full count, and owner shares are not market shares."]}
+    out["notes"] += problem
     return {"records": recs, "failed": failed, **out}

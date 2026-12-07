@@ -5,7 +5,7 @@ import io
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from reportlab.graphics.shapes import Circle, Drawing, Line, Rect, String
+from reportlab.graphics.shapes import Circle, Drawing, Rect, String
 from reportlab.lib.colors import HexColor, white
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
@@ -142,7 +142,7 @@ def build_pdf(run: dict) -> bytes:
               "Problems, solutions and applications were read from title, abstract, claims and background. Technologies were read from title, abstract and claims only.",
               "A standards citation is a mention in the patent text, not a declaration that the patent is essential.",
               "Concepts, experiments and pass thresholds written by AI are suggestions for an engineer to review.",
-              "This is a sample, not a full search. It is research support, not a freedom-to-operate or legal opinion."] + run["notes"]:
+              "This is a sample, not a full search. It is research support, not a freedom-to-operate or legal opinion."] + [f"Query: {q['label']} ({q['found']:,} found). {q['query']}" for q in run.get("queries", [])] + run["notes"]:
         f.append(Paragraph(escape(s), bullet, bulletText="•"))
     f += [Spacer(1, 8), P("Patents in the set", h2)]
     rows = [[P(x, h3) for x in ("Publication", "Title", "Owner", "Filed")]] + [[P(r["id"], cell), P(r["title"], cell), P(r["owner"], cell), P(r["filing"], cell)] for r in run["records"]]

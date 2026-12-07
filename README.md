@@ -26,7 +26,7 @@ Click any cell or dot to see the patents behind it. Filter by owner, filing year
 
 ## Where patents come from
 
-Type a technology: AI names the CPC classes, the USPTO Official Gazette gives real recent patents, and AI checks the titles. Or load a Google Patents CSV, or enter publication numbers. Each record is read from its Google Patents page (`/patent/` pages only, slowly, and it stops when refused). A list under 20 grows through citations and similar documents. The app does not call Google's search endpoint, which robots.txt disallows.
+With `GOOGLE_SERVICE_ACCOUNT_JSON` set (role: BigQuery User), AI writes six fielded queries (title, abstract, claims, CPC) and runs them on Google's public patent data in BigQuery. A small search table is built about every 50 days, with hard scan caps. Without it: AI names the CPC classes, the USPTO Official Gazette gives real recent patents, and AI checks the titles. Or load a Google Patents CSV, or enter publication numbers. Each record is read from its Google Patents page (`/patent/` pages only, slowly, and it stops when refused). A list under 20 grows through citations and similar documents. The app does not call Google's search endpoint, which robots.txt disallows.
 
 ## Settings (environment variables)
 

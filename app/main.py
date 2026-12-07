@@ -109,7 +109,7 @@ def execute(body: RunIn, numbers: list[str], use_ai: bool, note, **inject) -> di
     for r in keep:
         r["owner"] = owner(r["assignee"])
         r["background"] = r["background"][:900]
-    return {"topic": topic or "Your patent set", "created": date.today().isoformat(), "engine": engine, "method": got["method"],
+    return {"topic": topic or "Your patent set", "created": date.today().isoformat(), "engine": engine, "method": got["method"], "queries": got.get("queries", []), "total": got.get("total"),
             "merged": merged, "failed": got["failed"][:40], "failed_count": len(got["failed"]), "notes": notes, "cats": cats, "terms": terms, "records": keep, "analysis": a, "insights": ins}
 
 

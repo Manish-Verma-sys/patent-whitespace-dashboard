@@ -14,6 +14,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # Optional: Google Cloud service-account key (JSON) for automatic advanced search in BigQuery
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
       # Optional: only people with this code can start a run
       - key: ACCESS_CODE
         sync: false
