@@ -141,8 +141,8 @@ def to_sql(queries: list[dict]) -> tuple[list[str], dict]:
                 params[p] = r"(?:^| )(?:" + "|".join(re.sub(r"[^A-Z0-9/]", "", t.upper()) for t in terms) + ")"
                 parts.append(f"REGEXP_CONTAINS(cpc, @{p})")
             else:
-                clean = [r"[\s-]+".join(re.findall(r"[a-z0-9]+", t.lower())) for t in terms]
-                params[p] = r"(?i)\b(?:" + "|".join(c for c in clean if c) + ")"
+                clean = [r"[\s-]+".join(re.findall(r"[a-z0-9]+", t.lower())) + (r"s?\b" if len(t) <= 4 else "") for t in terms]  # short terms match whole words: PLA, not "plate"
+                params[p] = r"(?i)\b(?:" + "|".join(c for c in clean if re.match("[a-z0-9]", c)) + ")"
                 cols = ("title", "abstract", "claims") if field == "text" else (field,)
                 parts.append("(" + " OR ".join(f"IFNULL(REGEXP_CONTAINS({c}, @{p}), FALSE)" for c in cols) + ")")
         exprs.append("(" + " AND ".join(parts) + ")")
