@@ -142,6 +142,7 @@ def build_pdf(run: dict) -> bytes:
     for s in [f"Growth uses the five complete 12-month filing windows up to {a['cutoff']}. Newer filings are mostly unpublished.",
               "Problems, solutions and applications were read from title, abstract, claims and background. Technologies were read from title, abstract and claims only.",
               "A standards citation is a mention in the patent text, not a declaration that the patent is essential.",
+              "Concepts, experiments and pass thresholds written by AI are suggestions for an engineer to review.",
               "This is a sample, not a full search. It is research support, not a freedom-to-operate or legal opinion."] + run["notes"]:
         f.append(Paragraph(escape(s), bullet, bulletText="•"))
     f += [Spacer(1, 8), P("Patents in the set", h2)]

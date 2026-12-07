@@ -87,6 +87,8 @@ ITEMS
     d = llm.ask(f"""{ctx}
 Write the insight text for a whitespace dashboard. Every claim must follow from DATA. Quote counts. Say what the pattern means technically for someone choosing a project, not what the chart looks like.
 Quadrants: Whitespace = few patents and growing faster than the field. Niche = few and not growing faster. Highly crowded = many and growing faster. Less crowded = many but slowing relative to the field.
+Themes marked (thin data) or with fewer than 5 inventions are hints only: never build a headline, conclusion or recommendation on them.
+Never call confidence high: this is a sample. Unless the sample came from EPO search, owner counts reflect how the set was grown, so describe owners as "in this set" and never as market dominance.
 tech_standard counts patents that mention a standard; that is not a claim of essentiality.
 <json>{{"charts": {{{", ".join(f'"{c}": {{"headline": "max 22 words", "findings": ["3-4 items, max 32 words each"], "so_what": "max 35 words: what an R&D lead should do"}}' for c in CHARTS)}}},
 "summary": ["4-5 sentences for an executive, most important first"], "conclusion": "70-120 words: where the whitespace is, where not to go, how sure we are", "next_steps": ["3-5 concrete actions, max 25 words each"]}}</json>

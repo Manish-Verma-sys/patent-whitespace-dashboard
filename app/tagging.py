@@ -60,7 +60,7 @@ def _tag(recs, cats, dims, text):
 
     def work(batch):
         d = llm.ask(f"""Tag each patent with the codes below. Use only the text given for that patent.
-Give 1 or 2 codes per list (3 at most), only where the patent is really about it. Use [] when none fits. Judge what is claimed, not passing mentions.
+{rule}
 {guide}
 
 Return <json>[{{"id": "publication number", {keys}{extra}}}, one per patent]</json>
@@ -68,6 +68,8 @@ Return <json>[{{"id": "publication number", {keys}{extra}}}, one per patent]</js
 PATENTS
 """ + "\n\n".join(text(r) for r in batch), max_tokens=5000)
         return d if isinstance(d, list) else d.get("patents", [])
+    rule = ("Give every technology that is a real element of the claims or abstract, usually 1 to 3 codes (4 at most). Most inventions combine technologies, and the analysis depends on seeing the combinations. Use [] only when none fits."
+            if dims == ("technologies",) else "Give 1 or 2 codes per list (3 at most), only where the patent is really about it. Use [] when none fits. Judge what is claimed, not passing mentions.")
     batches = [recs[i:i + 10] for i in range(0, len(recs), 10)]
     with ThreadPoolExecutor(4 if llm.provider() == "claude" else 1) as ex:
         for rows in ex.map(work, batches):
@@ -77,7 +79,7 @@ PATENTS
                 tags = {}
                 for d in dims:
                     idx = [int(str(c)[1:]) - 1 for c in row.get(d) or [] if re.match(rf"^{d[0].upper()}\d+$", str(c))]
-                    tags[d] = sorted({i for i in idx if 0 <= i < len(cats[d])})[:3]
+                    tags[d] = sorted({i for i in idx if 0 <= i < len(cats[d])})[:4]
                 out[str(row.get("id"))] = {**tags, "why": str(row.get("why") or "")[:260], "off_topic": row.get("off_topic") is True}
     return out
 

@@ -18,6 +18,7 @@ from datetime import date
 import httpx
 
 from . import llm
+from .analyze import owner
 from .patents import Blocked, Reader, base_no, normalize
 
 STOP = set("""a an and the of for in on to with by from or as at is are be using use used method methods system systems apparatus device devices
@@ -176,7 +177,8 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
     prof = Topic(topic, terms, seeds)
     have = {base_no(r["id"]) for r in seeds}
     fams = set().union(*[set(r["family"]) for r in seeds]) if seeds else set()
-    recs, failed, tried = list(seeds), [], set()
+    recs, failed, tried, extra = list(seeds), [], set(), []
+    owners, cap = Counter(owner(r["assignee"]) for r in seeds), max(4, round(0.15 * want))  # no single owner may fill the map
     votes, info = Counter(), {}
     since = str(date.today().year - years)
 
@@ -204,10 +206,16 @@ def expand(seeds: list[dict], topic: str, terms: list[str], want: int, years: in
         for r in good:
             have.add(base_no(r["id"]))
             fams |= set(r["family"])
-        recs += good
+        for r in good:
+            o = owner(r["assignee"])
+            if owners[o] >= cap and o != "Not recorded":
+                extra.append(r)
+            else:
+                owners[o] += 1
+                recs.append(r)
         collect(good)
         note(f"Reading patents: {len(recs)} of {want}", min(1, len(recs) / want))
-    return recs[:want], failed
+    return (recs + extra)[:want], failed
 
 
 def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int, use_ai: bool, note, reader=None, ops=None) -> dict:
@@ -268,5 +276,5 @@ def build_set(topic: str, numbers: list[str], grow: bool, want: int, years: int,
     if len(recs) < want:
         more, bad = expand(recs, topic, terms, want, years, reader, note)
         recs, failed = more, failed + bad
-    meta["notes"].append("This set grew along citations, so it follows the starting patents. Filing trends are indicative, not a full count.")
+    meta["notes"].append("This set grew along citations, so it follows the starting patents. Filing trends are indicative, not a full count, and owner shares are not market shares.")
     return {"records": recs, "failed": failed, **meta}
